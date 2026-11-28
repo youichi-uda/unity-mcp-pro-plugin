@@ -607,6 +607,10 @@ public class {className} : MonoBehaviour
                 throw new ArgumentException("target is required");
 
             var go = FindGameObject(targetPath);
+            if (go.GetComponent<Rigidbody>() != null || go.GetComponent<Collider>() != null || go.GetComponent<CharacterController>() != null)
+                throw new InvalidOperationException(
+                    $"'{go.name}' has 3D physics components (Rigidbody/Collider/CharacterController); the platformer controller " +
+                    "uses 2D physics, and Unity can't mix them on one GameObject. Use a 2D object (e.g. a sprite) or remove the 3D components.");
 
             // Add Rigidbody2D if not present
             var rb = go.GetComponent<Rigidbody2D>();

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
@@ -102,15 +103,25 @@ namespace UnityMcpPro
             }
         }
 
+        // Accept "", "Assets", "Assets/Foo" and "Foo" (relative to Assets). Before, "Assets"
+        // and "Assets/Foo" resolved to Assets/Assets/... and failed with "Directory not found".
+        private static string ResolveAssetsDir(string relativePath)
+        {
+            string rel = (relativePath ?? "").Replace('\\', '/').Trim('/');
+            if (rel.Equals("Assets", StringComparison.OrdinalIgnoreCase))
+                rel = "";
+            else if (rel.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
+                rel = rel.Substring("Assets/".Length);
+            return string.IsNullOrEmpty(rel) ? Application.dataPath : Path.Combine(Application.dataPath, rel);
+        }
+
         private static object GetAssetTree(Dictionary<string, object> p)
         {
             string relativePath = GetStringParam(p, "path", "");
             string filter = GetStringParam(p, "filter");
             int maxDepth = GetIntParam(p, "max_depth", 10);
 
-            string rootPath = string.IsNullOrEmpty(relativePath)
-                ? Application.dataPath
-                : Path.Combine(Application.dataPath, relativePath);
+            string rootPath = ResolveAssetsDir(relativePath);
 
             if (!Directory.Exists(rootPath))
                 throw new System.ArgumentException($"Directory not found: {relativePath}");
@@ -209,9 +220,7 @@ namespace UnityMcpPro
             string[] defaultExtensions = { ".cs", ".json", ".xml", ".yaml", ".txt", ".shader" };
             var extensionsList = GetStringListParam(p, "extensions") ?? defaultExtensions;
 
-            string rootPath = string.IsNullOrEmpty(relativePath)
-                ? Application.dataPath
-                : Path.Combine(Application.dataPath, relativePath);
+            string rootPath = ResolveAssetsDir(relativePath);
 
             if (!Directory.Exists(rootPath))
                 throw new System.ArgumentException($"Directory not found: {relativePath}");

@@ -22,7 +22,7 @@ namespace UnityMcpPro
         {
             ThrowIfPlaying("create_material");
             string path = GetStringParam(p, "path");
-            string shaderName = GetStringParam(p, "shader", "Standard");
+            string shaderName = GetStringParam(p, "shader");
 
             if (string.IsNullOrEmpty(path))
                 throw new ArgumentException("path is required");
@@ -30,9 +30,18 @@ namespace UnityMcpPro
             if (!path.EndsWith(".mat"))
                 path += ".mat";
 
-            var shader = Shader.Find(shaderName);
+            // Default to the active render pipeline's lit shader. "Standard" is the Built-in
+            // shader and renders magenta under URP/HDRP, so map it to the pipeline default too.
+            string requested = shaderName;
+            var pipeline = GraphicsSettings.currentRenderPipeline;
+            Shader shader = null;
+            if (string.IsNullOrEmpty(shaderName) || (pipeline != null && shaderName == "Standard"))
+                shader = pipeline != null && pipeline.defaultShader != null ? pipeline.defaultShader : Shader.Find("Standard");
+            else
+                shader = Shader.Find(shaderName);
             if (shader == null)
                 throw new ArgumentException($"Shader not found: {shaderName}");
+            shaderName = shader.name;
 
             var mat = new Material(shader);
 
@@ -58,7 +67,8 @@ namespace UnityMcpPro
             {
                 { "success", true },
                 { "path", path },
-                { "shader", shaderName }
+                { "shader", shaderName },
+                { "shaderSubstituted", !string.IsNullOrEmpty(requested) && requested != shaderName }
             };
         }
 

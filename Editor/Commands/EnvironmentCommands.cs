@@ -265,8 +265,12 @@ namespace UnityMcpPro
             var shape = ps.shape;
             var renderer = go.GetComponent<ParticleSystemRenderer>();
 
-            // Use default particle material
-            renderer.material = new Material(Shader.Find("Particles/Standard Unlit"));
+            // Pipeline-appropriate particle material ("Particles/Standard Unlit" is magenta
+            // in URP). Assigning .material in edit mode also leaked an instance.
+            if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline != null)
+                ParticleCommands.ApplyUrpParticleMaterial(renderer);
+            else
+                renderer.sharedMaterial = new Material(Shader.Find("Particles/Standard Unlit"));
 
             switch (weatherType.ToLower())
             {

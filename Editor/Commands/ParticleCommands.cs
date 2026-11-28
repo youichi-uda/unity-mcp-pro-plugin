@@ -259,7 +259,7 @@ namespace UnityMcpPro
             };
         }
 
-        private static void ApplyUrpParticleMaterial(ParticleSystemRenderer renderer)
+        internal static void ApplyUrpParticleMaterial(ParticleSystemRenderer renderer)
         {
             if (renderer == null) return;
 
