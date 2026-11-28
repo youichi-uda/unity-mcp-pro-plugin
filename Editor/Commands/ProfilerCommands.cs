@@ -454,7 +454,7 @@ namespace UnityMcpPro
             }
 
             if (frameTimes.Count == 0)
-                throw new InvalidOperationException("Could not read any frame data");
+                throw new InvalidOperationException("Could not read any profiler frame data. Frames are recorded in Play Mode (or with the Profiler set to profile the Editor): enter Play Mode, call start_profiler_capture, then retry.");
 
             // Compute statistics
             float avgFrameTime = frameTimes.Average();
