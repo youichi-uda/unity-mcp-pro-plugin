@@ -3,7 +3,22 @@
 Unity MCP Pro editor plugin. The MCP server is distributed separately (itch.io).
 
 ## [1.5.0] - 2026-11-28
+Tested live on Unity 6000.6.11f1 (URP 17.6): 0 compile errors, 0 warnings.
+
 ### Fixed
+- Shader Graph tools build graphs through Shader Graph's editor API. The hand-written JSON they produced before failed to import.
+- `execute_editor_script` re-ran the first script on Unity 6000.6. Each call now compiles to a unique assembly name.
+- Play Mode Game View captures (`get_game_screenshot`, `capture_frames`) were upside down on D3D, Metal and Vulkan.
+- Unity 6000.6 warnings are gone: the assembly-loading analyzers UAC0005/0007/0020 and the obsolete `ImportPackage` are handled by `AssemblyCompat`.
+- Code generators don't write uncompilable scripts:
+  - ECS and Netcode generators require their package.
+  - Inspector and drawer generators require the target type to exist.
+  - Interaction input follows Active Input Handling.
+- `play_scene` errors while compiling.
+- Asset paths accept an `Assets/` prefix.
+- `create_material` uses the pipeline's default shader.
+- The weather particle material works in URP.
+- `create_platformer_controller` gives a clear error on 3D objects.
 - `create_canvas`: the EventSystem input module now follows Active Input Handling. It uses `InputSystemUIInputModule` when the new Input System is active, and swaps out `StandaloneInputModule` when the legacy Input Manager is disabled.
 - `bake_navmesh` (Unity 6): adds a `NavMeshSurface` if the scene has none, and saves the baked NavMesh data as an asset next to the scene.
 - Compiles on every Unity 2021.3+ patch: `FindObjectsByType` helpers fall back to `FindObjectsOfType` below 2022.3, and Unity 6000.5+ uses the sort-mode-free overloads.
