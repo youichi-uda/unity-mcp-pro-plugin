@@ -20,28 +20,83 @@ namespace UnityMcpPro
         private static object BakeNavMesh(Dictionary<string, object> p)
         {
             ThrowIfPlaying("bake_navmesh");
-            // Unity 6+: Use NavMeshSurface components instead of legacy NavMeshBuilder
+            // Unity 6+: the legacy NavMeshBuilder bake is gone; baking goes through
+            // NavMeshSurface components from the AI Navigation package.
             var surfaceType = System.Type.GetType("Unity.AI.Navigation.NavMeshSurface, Unity.AI.Navigation");
             if (surfaceType == null)
-                throw new InvalidOperationException("NavMeshSurface not found. Install 'AI Navigation' package.");
+                throw new InvalidOperationException("NavMeshSurface not found. Install the 'AI Navigation' package (com.unity.ai.navigation).");
 
+            bool autoAdd = GetBoolParam(p, "auto_add_surface", true);
+            string goPath = GetStringParam(p, "game_object_path");
             var surfaces = FindObjectsByTypeCompat(surfaceType);
+            bool addedSurface = false;
             if (surfaces.Length == 0)
-                throw new InvalidOperationException("No NavMeshSurface components found in scene. Add a NavMeshSurface component first.");
+            {
+                if (!autoAdd)
+                    throw new InvalidOperationException("No NavMeshSurface components found in scene. Add a NavMeshSurface component first (or pass auto_add_surface: true).");
 
-            var buildMethod = surfaceType.GetMethod("BuildNavMesh");
-            int baked = 0;
+                GameObject host;
+                if (!string.IsNullOrEmpty(goPath))
+                    host = FindGameObject(goPath);
+                else
+                {
+                    host = new GameObject("NavMeshSurface");
+                    Undo.RegisterCreatedObjectUndo(host, "MCP: Create NavMeshSurface");
+                }
+                surfaces = new UnityEngine.Object[] { Undo.AddComponent(host, surfaceType) };
+                addedSurface = true;
+            }
+
+            var buildMethod = surfaceType.GetMethod("BuildNavMesh", Type.EmptyTypes);
+            var dataProp = surfaceType.GetProperty("navMeshData");
+            var results = new List<object>();
             foreach (var surface in surfaces)
             {
+                var comp = (Component)surface;
+                RecordUndo(comp, "MCP: Bake NavMesh");
                 buildMethod.Invoke(surface, null);
-                baked++;
+                string assetPath = SaveNavMeshData(comp, dataProp);
+                results.Add(new Dictionary<string, object>
+                {
+                    { "gameObject", GetGameObjectPath(comp.gameObject) },
+                    { "asset", assetPath }
+                });
+                EditorUtility.SetDirty(comp);
+                UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(comp.gameObject.scene);
             }
 
             return new Dictionary<string, object>
             {
                 { "success", true },
-                { "message", $"NavMesh bake completed ({baked} surface(s))" }
+                { "addedSurface", addedSurface },
+                { "surfaces", results },
+                { "message", $"NavMesh bake completed ({results.Count} surface(s))" }
             };
+        }
+
+        // BuildNavMesh() only creates in-memory NavMeshData; the Inspector's Bake button
+        // also writes it to an asset. Do the same so the bake survives a scene reload.
+        private static string SaveNavMeshData(Component surface, System.Reflection.PropertyInfo dataProp)
+        {
+            var data = dataProp?.GetValue(surface) as UnityEngine.Object;
+            if (data == null) return null;
+            string existing = AssetDatabase.GetAssetPath(data);
+            if (!string.IsNullOrEmpty(existing)) return existing;
+
+            string scenePath = surface.gameObject.scene.path;
+            if (string.IsNullOrEmpty(scenePath))
+                return null; // unsaved scene: data stays in memory until the scene is saved
+
+            string dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(scenePath),
+                System.IO.Path.GetFileNameWithoutExtension(scenePath)).Replace('\\', '/');
+            if (!AssetDatabase.IsValidFolder(dir))
+            {
+                string parent = System.IO.Path.GetDirectoryName(dir).Replace('\\', '/');
+                AssetDatabase.CreateFolder(parent, System.IO.Path.GetFileName(dir));
+            }
+            string path = AssetDatabase.GenerateUniqueAssetPath($"{dir}/NavMesh-{surface.gameObject.name}.asset");
+            AssetDatabase.CreateAsset(data, path);
+            return path;
         }
 
         private static object AddNavMeshAgent(Dictionary<string, object> p)
