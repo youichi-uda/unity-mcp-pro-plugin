@@ -37,18 +37,53 @@ namespace UnityMcpPro
             CheckNpmInstalled();
         }
 
+        private const string ServerPathPrefKey = "UnityMcpPro.ServerPath";
+
+        private static bool IsServerDir(string dir)
+        {
+            return !string.IsNullOrEmpty(dir)
+                && File.Exists(Path.Combine(dir, "package.json"))
+                && File.Exists(Path.Combine(dir, "build", "index.js"));
+        }
+
         private string FindServerPath()
         {
-            // Find the Server~ folder relative to this package
-            var guids = AssetDatabase.FindAssets("t:asmdef com.unity-mcp-pro.editor");
-            if (guids.Length > 0)
+            // 1. Folder the user picked with "Browse..." (the itch.io zip ships server/
+            //    next to plugin/, not inside the package, so auto-detection can't find it).
+            var saved = EditorPrefs.GetString(ServerPathPrefKey, "");
+            if (IsServerDir(saved))
+                return saved;
+
+            // 2. Find the Server~ folder relative to this package
+            // The search also matches com.unity-mcp-pro.editor.tests; pick the main asmdef.
+            string asmdefPath = null;
+            foreach (var guid in AssetDatabase.FindAssets("t:asmdef com.unity-mcp-pro.editor"))
             {
-                var asmdefPath = AssetDatabase.GUIDToAssetPath(guids[0]);
+                var path = AssetDatabase.GUIDToAssetPath(guid);
+                if (path.EndsWith("/com.unity-mcp-pro.editor.asmdef", StringComparison.OrdinalIgnoreCase))
+                {
+                    asmdefPath = path;
+                    break;
+                }
+            }
+            if (asmdefPath != null)
+            {
                 var editorDir = Path.GetDirectoryName(asmdefPath);
                 var packageDir = Path.GetDirectoryName(editorDir);
                 var serverDir = Path.Combine(packageDir, "Server~");
                 if (Directory.Exists(serverDir))
                     return Path.GetFullPath(serverDir);
+
+                // Zip layout: <extract>/plugin (this package) + <extract>/server.
+                // Works when the package was added from disk or the folder is in Assets/.
+                // Packages/... asset paths are virtual; use the package's real folder.
+                var pkg = UnityEditor.PackageManager.PackageInfo.FindForAssetPath(asmdefPath);
+                var realPackageDir = pkg != null && !string.IsNullOrEmpty(pkg.resolvedPath)
+                    ? pkg.resolvedPath
+                    : Path.GetFullPath(packageDir);
+                var sibling = Path.Combine(Path.GetDirectoryName(realPackageDir.TrimEnd('/', '\\')) ?? "", "server");
+                if (IsServerDir(sibling))
+                    return Path.GetFullPath(sibling);
             }
 
             // Fallback: search in Packages
@@ -159,6 +194,7 @@ namespace UnityMcpPro
             EditorGUILayout.EndHorizontal();
 
             EditorGUILayout.LabelField("Server Path", _serverPath, EditorStyles.wordWrappedLabel);
+            DrawBrowseServerButton();
 
             if (!_npmInstalled)
             {
@@ -172,6 +208,25 @@ namespace UnityMcpPro
                 if (GUILayout.Button("Reinstall Dependencies"))
                     RunNpmInstall();
             }
+        }
+
+        private void DrawBrowseServerButton()
+        {
+            if (!GUILayout.Button("Browse...", GUILayout.Width(90)))
+                return;
+            var picked = EditorUtility.OpenFolderPanel("Select the Unity MCP Pro 'server' folder",
+                string.IsNullOrEmpty(_serverPath) ? "" : _serverPath, "");
+            if (string.IsNullOrEmpty(picked))
+                return;
+            if (!IsServerDir(picked))
+            {
+                SetStatus("That folder has no package.json + build/index.js. Select the 'server' folder.", MessageType.Error);
+                return;
+            }
+            _serverPath = Path.GetFullPath(picked);
+            EditorPrefs.SetString(ServerPathPrefKey, _serverPath);
+            CheckNpmInstalled();
+            SetStatus("Server folder set.", MessageType.Info);
         }
 
         private void DrawIDEConfig()
@@ -302,8 +357,10 @@ namespace UnityMcpPro
                 {
                     FileName = isWindows ? "cmd.exe" : "/bin/bash",
                     Arguments = isWindows
-                        ? "/c npm install --production"
-                        : "-c \"npm install --production\"",
+                        ? "/c npm install --omit=dev"
+                        // Login shell so npm from Homebrew/nvm is on PATH (GUI apps on
+                        // macOS don't inherit the terminal's PATH).
+                        : "-lc \"npm install --omit=dev\"",
                     WorkingDirectory = _serverPath,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
@@ -312,9 +369,12 @@ namespace UnityMcpPro
                 };
 
                 var process = Process.Start(psi);
+                // Drain stderr asynchronously: reading both streams with ReadToEnd one
+                // after the other deadlocks once npm fills the stderr pipe buffer.
+                var errorTask = process.StandardError.ReadToEndAsync();
                 var output = process.StandardOutput.ReadToEnd();
-                var error = process.StandardError.ReadToEnd();
                 process.WaitForExit();
+                var error = errorTask.Result;
 
                 if (process.ExitCode == 0)
                 {
