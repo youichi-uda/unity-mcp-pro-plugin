@@ -1,7 +1,10 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEngine;
@@ -9,8 +12,13 @@ using UnityEngine;
 namespace UnityMcpPro
 {
     /// <summary>
-    /// Shader Graph manipulation tools. Works by directly editing the .shadergraph JSON files,
-    /// which avoids hard dependencies on the Shader Graph package.
+    /// Shader Graph tools. Graphs are built and edited through the Shader Graph package's own
+    /// editor API (GraphData / MultiJson / FileUtilities), reached by reflection so the plugin
+    /// has no hard dependency on the package.
+    ///
+    /// Earlier versions hand-wrote .shadergraph JSON. That format is multi-document JSON with
+    /// cross-referenced object ids, and the hand-written files failed to import (NullReference
+    /// in GraphData.OnAfterMultiDeserialize), so every graph created by these tools was broken.
     /// </summary>
     public class ShaderGraphCommands : BaseCommand
     {
@@ -23,56 +31,193 @@ namespace UnityMcpPro
             router.Register("get_shader_graph_info", GetShaderGraphInfo);
         }
 
-        // ───────────────────────── helpers ─────────────────────────
+        private const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 
-        private static string GenerateGuid()
+        // ───────────────────────── reflection access ─────────────────────────
+
+        private static Assembly _sgAssembly;
+
+        private static Assembly SG
         {
-            return Guid.NewGuid().ToString("N").Substring(0, 32);
+            get
+            {
+                if (_sgAssembly != null) return _sgAssembly;
+                _sgAssembly = AssemblyCompat.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "Unity.ShaderGraph.Editor");
+                if (_sgAssembly == null)
+                    throw new InvalidOperationException("Shader Graph package is not installed. Install com.unity.shadergraph via Package Manager.");
+                return _sgAssembly;
+            }
+        }
+
+        private static Type SGType(string fullName)
+        {
+            var t = SG.GetType(fullName);
+            if (t == null)
+                throw new InvalidOperationException($"Shader Graph type '{fullName}' not found (unsupported Shader Graph version).");
+            return t;
+        }
+
+        private static Type FindTypeAnywhere(string fullName)
+        {
+            foreach (var a in AssemblyCompat.GetAssemblies())
+            {
+                var t = a.GetType(fullName);
+                if (t != null) return t;
+            }
+            return null;
+        }
+
+        private static object Invoke(object target, string method, params object[] args)
+        {
+            var type = target as Type ?? target.GetType();
+            var inst = target is Type ? null : target;
+            var m = type.GetMethods(All).FirstOrDefault(x => x.Name == method && !x.IsGenericMethodDefinition
+                && x.GetParameters().Length >= args.Length
+                && x.GetParameters().Skip(args.Length).All(pp => pp.IsOptional));
+            if (m == null)
+                throw new MissingMethodException(type.FullName, method);
+            var full = new object[m.GetParameters().Length];
+            for (int i = 0; i < full.Length; i++)
+                full[i] = i < args.Length ? args[i] : m.GetParameters()[i].DefaultValue;
+            return m.Invoke(inst, full);
+        }
+
+        private static object Get(object target, string member)
+        {
+            var t = target.GetType();
+            var prop = t.GetProperty(member, All);
+            if (prop != null) return prop.GetValue(target);
+            for (var bt = t; bt != null; bt = bt.BaseType)
+            {
+                var field = bt.GetField(member, All);
+                if (field != null) return field.GetValue(target);
+            }
+            throw new MissingMemberException(t.FullName, member);
+        }
+
+        private static void Set(object target, string member, object value)
+        {
+            var t = target.GetType();
+            var prop = t.GetProperty(member, All);
+            if (prop != null && prop.CanWrite) { prop.SetValue(target, value); return; }
+            for (var bt = t; bt != null; bt = bt.BaseType)
+            {
+                var field = bt.GetField(member, All);
+                if (field != null) { field.SetValue(target, value); return; }
+            }
+            throw new MissingMemberException(t.FullName, member);
+        }
+
+        private static string FullPath(string assetPath) =>
+            Path.Combine(Path.GetDirectoryName(Application.dataPath), assetPath);
+
+        private static object LoadGraph(string path)
+        {
+            if (!File.Exists(FullPath(path)))
+                throw new ArgumentException($"Shader Graph file not found: {path}");
+            var graphType = SGType("UnityEditor.ShaderGraph.GraphData");
+            var graph = Activator.CreateInstance(graphType, true);
+            Set(graph, "messageManager", Activator.CreateInstance(SGType("UnityEditor.Graphing.Util.MessageManager"), true));
+            Set(graph, "assetGuid", AssetDatabase.AssetPathToGUID(path));
+            var multiJson = SGType("UnityEditor.ShaderGraph.Serialization.MultiJson");
+            var deserialize = multiJson.GetMethods(All).First(m => m.Name == "Deserialize" && m.IsGenericMethodDefinition)
+                .MakeGenericMethod(graphType);
+            deserialize.Invoke(null, new object[] { graph, File.ReadAllText(FullPath(path)), null, false });
+            Invoke(graph, "OnEnable");
+            Invoke(graph, "ValidateGraph");
+            return graph;
+        }
+
+        private static void SaveGraph(string path, object graph)
+        {
+            Invoke(SGType("UnityEditor.ShaderGraph.FileUtilities"), "WriteShaderGraphToDisk", path, graph);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+        }
+
+        /// <summary>Import result for the response: does the generated shader compile?</summary>
+        private static Dictionary<string, object> ImportStatus(string path)
+        {
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
+            return new Dictionary<string, object>
+            {
+                { "imported", shader != null },
+                { "shader_name", shader != null ? shader.name : null },
+                { "shader_has_errors", shader != null && ShaderUtil.ShaderHasError(shader) }
+            };
+        }
+
+        private static IEnumerable<object> Nodes(object graph)
+        {
+            var abstractNode = SGType("UnityEditor.ShaderGraph.AbstractMaterialNode");
+            var getNodes = graph.GetType().GetMethods(All).First(m => m.Name == "GetNodes" && m.IsGenericMethodDefinition)
+                .MakeGenericMethod(abstractNode);
+            return ((IEnumerable)getNodes.Invoke(graph, null)).Cast<object>();
+        }
+
+        private static List<object> Slots(object node)
+        {
+            var slotType = SGType("UnityEditor.ShaderGraph.MaterialSlot");
+            var listType = typeof(List<>).MakeGenericType(slotType);
+            var list = (IList)Activator.CreateInstance(listType);
+            node.GetType().GetMethods(All).First(m => m.Name == "GetSlots" && m.IsGenericMethodDefinition && m.GetParameters().Length == 1)
+                .MakeGenericMethod(slotType).Invoke(node, new object[] { list });
+            return list.Cast<object>().ToList();
+        }
+
+        private static string SlotName(object slot)
+        {
+            try { return (string)Invoke(slot, "RawDisplayName"); }
+            catch { return (string)Get(slot, "displayName"); }
+        }
+
+        private static string NodeId(object node) => (string)Get(node, "objectId");
+        private static string NodeName(object node) => (string)Get(node, "name");
+
+        /// <summary>Find a node by object id, by name, or (for outputs) by block name such as "BaseColor".</summary>
+        private static object FindNode(object graph, string idOrName)
+        {
+            var nodes = Nodes(graph).ToList();
+            var byId = nodes.FirstOrDefault(n => NodeId(n) == idOrName);
+            if (byId != null) return byId;
+            var block = nodes.FirstOrDefault(n => n.GetType().Name == "BlockNode" &&
+                (NodeName(n).Equals(idOrName, StringComparison.OrdinalIgnoreCase) ||
+                 NodeName(n).EndsWith("." + idOrName, StringComparison.OrdinalIgnoreCase)));
+            if (block != null) return block;
+            var byName = nodes.Where(n => NodeName(n).Equals(idOrName, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (byName.Count == 1) return byName[0];
+            if (byName.Count > 1)
+                throw new ArgumentException($"Node name '{idOrName}' is ambiguous ({byName.Count} nodes); use the node_id.");
+            throw new ArgumentException($"Node not found: {idOrName}. Use get_shader_graph_info to list node ids and output blocks.");
+        }
+
+        private static object FindSlot(object node, string port, bool output)
+        {
+            var slots = Slots(node).Where(s => (bool)Get(s, output ? "isOutputSlot" : "isInputSlot")).ToList();
+            if (slots.Count == 0)
+                throw new ArgumentException($"Node '{NodeName(node)}' has no {(output ? "output" : "input")} ports.");
+            if (string.IsNullOrEmpty(port) && slots.Count == 1) return slots[0];
+            foreach (var s in slots)
+            {
+                if (port == ((int)Get(s, "id")).ToString(CultureInfo.InvariantCulture)) return s;
+                if (SlotName(s).Equals(port, StringComparison.OrdinalIgnoreCase)) return s;
+                if (((string)Get(s, "shaderOutputName")).Equals(port, StringComparison.OrdinalIgnoreCase)) return s;
+            }
+            if (slots.Count == 1 && node.GetType().Name == "BlockNode") return slots[0];
+            throw new ArgumentException(
+                $"{(output ? "Output" : "Input")} port '{port}' not found on '{NodeName(node)}'. Available: " +
+                string.Join(", ", slots.Select(s => $"{SlotName(s)} ({Get(s, "id")})")));
         }
 
         private static Vector2 ParsePosition(string pos)
         {
             if (string.IsNullOrEmpty(pos)) return Vector2.zero;
             var parts = pos.Split(',');
-            float x = parts.Length > 0 ? float.Parse(parts[0].Trim(), System.Globalization.CultureInfo.InvariantCulture) : 0f;
-            float y = parts.Length > 1 ? float.Parse(parts[1].Trim(), System.Globalization.CultureInfo.InvariantCulture) : 0f;
+            float x = parts.Length > 0 ? float.Parse(parts[0].Trim(), CultureInfo.InvariantCulture) : 0f;
+            float y = parts.Length > 1 ? float.Parse(parts[1].Trim(), CultureInfo.InvariantCulture) : 0f;
             return new Vector2(x, y);
         }
 
-        /// <summary>
-        /// Reads and parses the .shadergraph JSON. The file is a JSON object with
-        /// "m_SerializedNodes", "m_SerializedEdges", "m_SerializedProperties", etc.
-        /// We use a lightweight MiniJSON-style approach (Dictionary parsing via Unity's JsonUtility is not
-        /// suitable for arbitrary JSON), so we work at the string/text level for maximum compatibility.
-        /// </summary>
-        private static string ReadGraphFile(string path)
-        {
-            string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), path);
-            if (!File.Exists(fullPath))
-                throw new ArgumentException($"Shader Graph file not found: {path}");
-            return File.ReadAllText(fullPath);
-        }
-
-        private static void WriteGraphFile(string path, string content)
-        {
-            string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), path);
-            File.WriteAllText(fullPath, content);
-            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
-        }
-
-        private static void EnsureDirectoryExists(string assetPath)
-        {
-            string dir = Path.GetDirectoryName(assetPath);
-            if (!string.IsNullOrEmpty(dir))
-            {
-                string fullDir = Path.Combine(Application.dataPath.Replace("/Assets", ""), dir);
-                if (!Directory.Exists(fullDir))
-                    Directory.CreateDirectory(fullDir);
-            }
-        }
-
-        // ───────────────────── node type GUIDs ─────────────────────
-        // These map user-friendly node names to Shader Graph internal type identifiers.
+        // ───────────────────────── node types ─────────────────────────
 
         private static readonly Dictionary<string, string> NodeTypeIds = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -81,6 +226,7 @@ namespace UnityMcpPro
             { "UV",              "UnityEditor.ShaderGraph.UVNode" },
             { "Multiply",        "UnityEditor.ShaderGraph.MultiplyNode" },
             { "Add",             "UnityEditor.ShaderGraph.AddNode" },
+            { "Subtract",        "UnityEditor.ShaderGraph.SubtractNode" },
             { "Lerp",            "UnityEditor.ShaderGraph.LerpNode" },
             { "Normal",          "UnityEditor.ShaderGraph.NormalVectorNode" },
             { "Fresnel",         "UnityEditor.ShaderGraph.FresnelNode" },
@@ -93,156 +239,114 @@ namespace UnityMcpPro
             { "Power",           "UnityEditor.ShaderGraph.PowerNode" },
             { "Step",            "UnityEditor.ShaderGraph.StepNode" },
             { "SmoothStep",      "UnityEditor.ShaderGraph.SmoothstepNode" },
+            { "Float",           "UnityEditor.ShaderGraph.Vector1Node" },
+            { "Vector2",         "UnityEditor.ShaderGraph.Vector2Node" },
+            { "Vector3",         "UnityEditor.ShaderGraph.Vector3Node" },
+            { "Vector4",         "UnityEditor.ShaderGraph.Vector4Node" },
+            { "Sine",            "UnityEditor.ShaderGraph.SineNode" },
+            { "Noise",           "UnityEditor.ShaderGraph.NoiseNode" },
+            { "TilingAndOffset", "UnityEditor.ShaderGraph.TilingAndOffsetNode" },
+            { "Position",        "UnityEditor.ShaderGraph.PositionNode" },
         };
 
-        // ───────────────────── minimal graph templates ─────────────────────
+        // ───────────────────────── targets ─────────────────────────
 
-        private static string GetLitTemplate()
+        private static object BlockField(string group, string name)
         {
-            return @"{
-    ""m_SGVersion"": 3,
-    ""m_Type"": ""UnityEditor.ShaderGraph.GraphData"",
-    ""m_ObjectId"": """ + GenerateGuid() + @""",
-    ""m_Properties"": [],
-    ""m_Keywords"": [],
-    ""m_Dropdowns"": [],
-    ""m_CategoryData"": [],
-    ""m_Nodes"": [],
-    ""m_GroupDatas"": [],
-    ""m_StickyNoteDatas"": [],
-    ""m_Edges"": [],
-    ""m_VertexContext"": {
-        ""m_Position"": { ""x"": 0.0, ""y"": 0.0 },
-        ""m_Blocks"": []
-    },
-    ""m_FragmentContext"": {
-        ""m_Position"": { ""x"": 200.0, ""y"": 0.0 },
-        ""m_Blocks"": []
-    },
-    ""m_PreviewData"": {
-        ""serializedMesh"": { ""m_SerializedMesh"": """", ""m_Guid"": """" }
-    },
-    ""m_Path"": ""Shader Graphs"",
-    ""m_GraphPrecision"": 1,
-    ""m_PreviewMode"": 2,
-    ""m_OutputNode"": {
-        ""m_Id"": """ + GenerateGuid() + @"""
-    },
-    ""m_ActiveTargets"": [
-        {
-            ""m_Id"": ""target_lit"",
-            ""m_Type"": ""UnityEditor.Rendering.Universal.UniversalLitSubTarget""
-        }
-    ]
-}";
+            var t = SGType("UnityEditor.ShaderGraph.BlockFields+" + group);
+            return t.GetField(name, BindingFlags.Public | BindingFlags.Static)?.GetValue(null)
+                ?? throw new InvalidOperationException($"BlockFields.{group}.{name} not found");
         }
 
-        private static string GetUnlitTemplate()
+        private static object CreateTarget(string type, out string[] surfaceBlocks)
         {
-            string template = GetLitTemplate();
-            return template
-                .Replace("UniversalLitSubTarget", "UniversalUnlitSubTarget")
-                .Replace("\"target_lit\"", "\"target_unlit\"");
-        }
+            bool srp = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline != null;
+            string kind = type.ToLowerInvariant();
+            Type targetType, subType;
 
-        private static string GetSpriteTemplate()
-        {
-            string template = GetLitTemplate();
-            return template
-                .Replace("UniversalLitSubTarget", "UniversalSpriteLitSubTarget")
-                .Replace("\"target_lit\"", "\"target_sprite\"");
-        }
-
-        // ───────────────────── JSON array helpers ─────────────────────
-        // Lightweight helpers to insert entries into JSON arrays without a full JSON parser.
-
-        private static string InsertIntoJsonArray(string json, string arrayKey, string newEntry)
-        {
-            // Find the array by key, e.g. "m_Nodes": [...]
-            string pattern = $"\"{arrayKey}\"\\s*:\\s*\\[";
-            var match = Regex.Match(json, pattern);
-            if (!match.Success)
-                throw new InvalidOperationException($"Could not find array '{arrayKey}' in shader graph JSON");
-
-            int bracketPos = json.IndexOf('[', match.Index + match.Length - 1);
-
-            // Find if array is empty or has content
-            int afterBracket = bracketPos + 1;
-            string afterContent = json.Substring(afterBracket).TrimStart();
-            if (afterContent.StartsWith("]"))
+            var urpTarget = FindTypeAnywhere("UnityEditor.Rendering.Universal.ShaderGraph.UniversalTarget");
+            if (srp && urpTarget != null)
             {
-                // Empty array — insert directly
-                return json.Substring(0, afterBracket) + "\n        " + newEntry + "\n    " + json.Substring(afterBracket);
+                targetType = urpTarget;
+                switch (kind)
+                {
+                    case "unlit":
+                        subType = FindTypeAnywhere("UnityEditor.Rendering.Universal.ShaderGraph.UniversalUnlitSubTarget");
+                        surfaceBlocks = new[] { "BaseColor" };
+                        break;
+                    case "sprite":
+                        subType = FindTypeAnywhere("UnityEditor.Rendering.Universal.ShaderGraph.UniversalSpriteUnlitSubTarget");
+                        surfaceBlocks = new[] { "BaseColor", "Alpha" };
+                        break;
+                    default:
+                        subType = FindTypeAnywhere("UnityEditor.Rendering.Universal.ShaderGraph.UniversalLitSubTarget");
+                        surfaceBlocks = new[] { "BaseColor", "NormalTS", "Metallic", "Smoothness", "Emission", "Occlusion" };
+                        break;
+                }
+            }
+            else if (!srp)
+            {
+                targetType = FindTypeAnywhere("UnityEditor.Rendering.BuiltIn.ShaderGraph.BuiltInTarget");
+                subType = FindTypeAnywhere(kind == "lit"
+                    ? "UnityEditor.Rendering.BuiltIn.ShaderGraph.BuiltInLitSubTarget"
+                    : "UnityEditor.Rendering.BuiltIn.ShaderGraph.BuiltInUnlitSubTarget");
+                surfaceBlocks = kind == "lit"
+                    ? new[] { "BaseColor", "NormalTS", "Metallic", "Smoothness", "Emission", "Occlusion" }
+                    : new[] { "BaseColor" };
             }
             else
-            {
-                // Non-empty array — add comma after last entry before closing bracket
-                // Find matching closing bracket
-                int depth = 1;
-                int i = afterBracket;
-                int lastEntryEnd = afterBracket;
-                while (i < json.Length && depth > 0)
-                {
-                    if (json[i] == '[' || json[i] == '{') depth++;
-                    else if (json[i] == ']' || json[i] == '}')
-                    {
-                        depth--;
-                        if (depth == 0) break;
-                    }
-                    if (depth == 1 && json[i] == ',' || (depth == 1 && json[i] == '}'))
-                        lastEntryEnd = i + 1;
-                    i++;
-                }
-                // Insert before closing bracket
-                int closingBracket = i;
-                string before = json.Substring(0, closingBracket).TrimEnd();
-                if (!before.EndsWith(","))
-                    before += ",";
-                return before + "\n        " + newEntry + "\n    " + json.Substring(closingBracket);
-            }
+                throw new InvalidOperationException("create_shader_graph supports URP and the Built-in pipeline; HDRP graphs must be created in the editor.");
+
+            if (targetType == null || subType == null)
+                throw new InvalidOperationException($"No Shader Graph target for '{type}' in this render pipeline.");
+
+            var target = Activator.CreateInstance(targetType, true);
+            Invoke(target, "TrySetActiveSubTarget", subType);
+            return target;
         }
 
-        // ───────────────────── command handlers ─────────────────────
+        // ───────────────────────── commands ─────────────────────────
 
         private static object CreateShaderGraph(Dictionary<string, object> p)
         {
             ThrowIfPlaying("create_shader_graph");
             string path = GetStringParam(p, "path");
             string type = GetStringParam(p, "type", "Lit");
-
             if (string.IsNullOrEmpty(path))
                 throw new ArgumentException("path is required");
-
+            if (!path.StartsWith("Assets/") && !path.StartsWith("Packages/"))
+                path = "Assets/" + path.TrimStart('/');
             if (!path.EndsWith(".shadergraph"))
                 path += ".shadergraph";
+            Directory.CreateDirectory(Path.GetDirectoryName(FullPath(path)));
 
-            EnsureDirectoryExists(path);
+            var target = CreateTarget(type, out var surface);
+            var targets = Array.CreateInstance(SGType("UnityEditor.ShaderGraph.Target"), 1);
+            targets.SetValue(target, 0);
 
-            string template;
-            switch (type.ToLowerInvariant())
+            var blockList = new List<object>
             {
-                case "unlit":
-                    template = GetUnlitTemplate();
-                    break;
-                case "sprite":
-                    template = GetSpriteTemplate();
-                    break;
-                case "lit":
-                default:
-                    template = GetLitTemplate();
-                    break;
-            }
-
-            string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), path);
-            File.WriteAllText(fullPath, template);
-            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
-
-            return new Dictionary<string, object>
-            {
-                { "success", true },
-                { "path", path },
-                { "type", type }
+                BlockField("VertexDescription", "Position"),
+                BlockField("VertexDescription", "Normal"),
+                BlockField("VertexDescription", "Tangent"),
             };
+            blockList.AddRange(surface.Select(s => BlockField("SurfaceDescription", s)));
+            var blocks = Array.CreateInstance(SGType("UnityEditor.ShaderGraph.BlockFieldDescriptor"), blockList.Count);
+            for (int i = 0; i < blockList.Count; i++) blocks.SetValue(blockList[i], i);
+
+            // Same steps as Shader Graph's own "Create > Shader Graph" action, minus the
+            // interactive rename / open-graph prompt.
+            var graph = Activator.CreateInstance(SGType("UnityEditor.ShaderGraph.GraphData"), true);
+            Invoke(graph, "AddContexts");
+            Invoke(graph, "InitializeOutputs", targets, blocks);
+            Invoke(graph, "AddCategory", Invoke(SGType("UnityEditor.ShaderGraph.CategoryData"), "DefaultCategory"));
+            Set(graph, "path", "Shader Graphs");
+            SaveGraph(path, graph);
+
+            var result = new Dictionary<string, object> { { "success", true }, { "path", path }, { "type", type } };
+            foreach (var kv in ImportStatus(path)) result[kv.Key] = kv.Value;
+            result["output_blocks"] = blockList.Select(b => (string)Get(b, "name")).ToList();
+            return result;
         }
 
         private static object AddShaderNode(Dictionary<string, object> p)
@@ -251,39 +355,44 @@ namespace UnityMcpPro
             string graphPath = GetStringParam(p, "graph_path");
             string nodeType = GetStringParam(p, "node_type");
             string nodeId = GetStringParam(p, "node_id");
-            string posStr = GetStringParam(p, "position", "0,0");
+            var pos = ParsePosition(GetStringParam(p, "position", "-400,0"));
 
-            if (string.IsNullOrEmpty(graphPath))
-                throw new ArgumentException("graph_path is required");
-            if (string.IsNullOrEmpty(nodeType))
-                throw new ArgumentException("node_type is required");
+            if (string.IsNullOrEmpty(graphPath)) throw new ArgumentException("graph_path is required");
+            if (string.IsNullOrEmpty(nodeType)) throw new ArgumentException("node_type is required");
 
-            if (!NodeTypeIds.TryGetValue(nodeType, out string fullTypeName))
-                throw new ArgumentException($"Unknown node type: {nodeType}. Supported: {string.Join(", ", NodeTypeIds.Keys)}");
+            string fullTypeName = NodeTypeIds.TryGetValue(nodeType, out var mapped) ? mapped
+                : nodeType.Contains(".") ? nodeType : "UnityEditor.ShaderGraph." + nodeType + "Node";
+            var nodeClass = SG.GetType(fullTypeName);
+            if (nodeClass == null)
+                throw new ArgumentException($"Unknown node type: {nodeType}. Supported names: {string.Join(", ", NodeTypeIds.Keys)} (or any Shader Graph node class name, e.g. 'Voronoi').");
 
-            var pos = ParsePosition(posStr);
-            if (string.IsNullOrEmpty(nodeId))
-                nodeId = nodeType.ToLower() + "_" + GenerateGuid().Substring(0, 8);
+            if (!string.IsNullOrEmpty(nodeId) && !Regex.IsMatch(nodeId, "^[A-Za-z0-9_]+$"))
+                throw new ArgumentException("node_id may only contain letters, digits and '_'.");
 
-            string json = ReadGraphFile(graphPath);
+            var graph = LoadGraph(graphPath);
+            if (!string.IsNullOrEmpty(nodeId) && Nodes(graph).Any(n => NodeId(n) == nodeId))
+                throw new ArgumentException($"A node with id '{nodeId}' already exists.");
 
-            string nodeEntry = "{"
-                + $"\"m_Id\": \"{nodeId}\","
-                + $"\"m_Type\": \"{fullTypeName}\","
-                + $"\"m_Position\": {{\"x\": {pos.x.ToString(System.Globalization.CultureInfo.InvariantCulture)}, \"y\": {pos.y.ToString(System.Globalization.CultureInfo.InvariantCulture)}}}"
-                + "}";
+            var node = Activator.CreateInstance(nodeClass, true);
+            if (!string.IsNullOrEmpty(nodeId))
+                Set(node, "m_ObjectId", nodeId); // stable, caller-chosen id for later connect calls
+            var drawState = Get(node, "drawState");
+            Set(drawState, "position", new Rect(pos.x, pos.y, 0, 0));
+            Set(node, "drawState", drawState);
+            Invoke(graph, "AddNode", node);
+            SaveGraph(graphPath, graph);
 
-            json = InsertIntoJsonArray(json, "m_Nodes", nodeEntry);
-            WriteGraphFile(graphPath, json);
-
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "graph_path", graphPath },
-                { "node_id", nodeId },
-                { "node_type", nodeType },
-                { "position", posStr }
+                { "node_id", NodeId(node) },
+                { "node_type", nodeClass.Name },
+                { "inputs", Slots(node).Where(s => (bool)Get(s, "isInputSlot")).Select(SlotName).ToList() },
+                { "outputs", Slots(node).Where(s => (bool)Get(s, "isOutputSlot")).Select(SlotName).ToList() }
             };
+            foreach (var kv in ImportStatus(graphPath)) result[kv.Key] = kv.Value;
+            return result;
         }
 
         private static object ConnectShaderNodes(Dictionary<string, object> p)
@@ -294,38 +403,32 @@ namespace UnityMcpPro
             string fromPort = GetStringParam(p, "from_port");
             string toNode = GetStringParam(p, "to_node");
             string toPort = GetStringParam(p, "to_port");
+            if (string.IsNullOrEmpty(graphPath)) throw new ArgumentException("graph_path is required");
+            if (string.IsNullOrEmpty(fromNode)) throw new ArgumentException("from_node is required");
+            if (string.IsNullOrEmpty(toNode)) throw new ArgumentException("to_node is required");
 
-            if (string.IsNullOrEmpty(graphPath))
-                throw new ArgumentException("graph_path is required");
-            if (string.IsNullOrEmpty(fromNode))
-                throw new ArgumentException("from_node is required");
-            if (string.IsNullOrEmpty(fromPort))
-                throw new ArgumentException("from_port is required");
-            if (string.IsNullOrEmpty(toNode))
-                throw new ArgumentException("to_node is required");
-            if (string.IsNullOrEmpty(toPort))
-                throw new ArgumentException("to_port is required");
+            var graph = LoadGraph(graphPath);
+            var src = FindNode(graph, fromNode);
+            var dst = FindNode(graph, toNode);
+            var srcSlot = FindSlot(src, fromPort, true);
+            var dstSlot = FindSlot(dst, toPort, false);
 
-            string json = ReadGraphFile(graphPath);
+            var fromRef = Invoke(src, "GetSlotReference", (int)Get(srcSlot, "id"));
+            var toRef = Invoke(dst, "GetSlotReference", (int)Get(dstSlot, "id"));
+            var edge = Invoke(graph, "Connect", fromRef, toRef);
+            if (edge == null)
+                throw new InvalidOperationException($"Shader Graph refused the connection {NodeName(src)}.{SlotName(srcSlot)} -> {NodeName(dst)}.{SlotName(dstSlot)} (incompatible types or a cycle).");
+            SaveGraph(graphPath, graph);
 
-            string edgeId = "edge_" + GenerateGuid().Substring(0, 8);
-            string edgeEntry = "{"
-                + $"\"m_Id\": \"{edgeId}\","
-                + $"\"m_OutputSlot\": {{\"m_Node\": \"{fromNode}\", \"m_Port\": \"{fromPort}\"}},"
-                + $"\"m_InputSlot\": {{\"m_Node\": \"{toNode}\", \"m_Port\": \"{toPort}\"}}"
-                + "}";
-
-            json = InsertIntoJsonArray(json, "m_Edges", edgeEntry);
-            WriteGraphFile(graphPath, json);
-
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "graph_path", graphPath },
-                { "edge_id", edgeId },
-                { "from", $"{fromNode}.{fromPort}" },
-                { "to", $"{toNode}.{toPort}" }
+                { "from", $"{NodeName(src)}.{SlotName(srcSlot)}" },
+                { "to", $"{NodeName(dst)}.{SlotName(dstSlot)}" }
             };
+            foreach (var kv in ImportStatus(graphPath)) result[kv.Key] = kv.Value;
+            return result;
         }
 
         private static object SetShaderProperty(Dictionary<string, object> p)
@@ -335,13 +438,9 @@ namespace UnityMcpPro
             string propertyName = GetStringParam(p, "property_name");
             string propertyType = GetStringParam(p, "property_type");
             string defaultValue = GetStringParam(p, "default_value");
-
-            if (string.IsNullOrEmpty(graphPath))
-                throw new ArgumentException("graph_path is required");
-            if (string.IsNullOrEmpty(propertyName))
-                throw new ArgumentException("property_name is required");
-            if (string.IsNullOrEmpty(propertyType))
-                throw new ArgumentException("property_type is required");
+            if (string.IsNullOrEmpty(graphPath)) throw new ArgumentException("graph_path is required");
+            if (string.IsNullOrEmpty(propertyName)) throw new ArgumentException("property_name is required");
+            if (string.IsNullOrEmpty(propertyType)) throw new ArgumentException("property_type is required");
 
             var typeMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -353,153 +452,105 @@ namespace UnityMcpPro
                 { "Texture2D", "UnityEditor.ShaderGraph.Internal.Texture2DShaderProperty" },
                 { "Boolean",   "UnityEditor.ShaderGraph.Internal.BooleanShaderProperty" },
             };
-
             if (!typeMap.TryGetValue(propertyType, out string fullType))
                 throw new ArgumentException($"Unknown property type: {propertyType}. Supported: {string.Join(", ", typeMap.Keys)}");
 
-            string json = ReadGraphFile(graphPath);
+            var graph = LoadGraph(graphPath);
+            var prop = Activator.CreateInstance(SGType(fullType), true);
+            Set(prop, "displayName", propertyName);
 
-            string propId = GenerateGuid().Substring(0, 8);
-            string referenceName = "_" + Regex.Replace(propertyName, @"[^a-zA-Z0-9]", "");
-
-            string defaultValueJson = "{}";
             if (!string.IsNullOrEmpty(defaultValue))
             {
-                defaultValueJson = $"{{\"m_DefaultValue\": \"{defaultValue}\"}}";
+                string kind = propertyType.ToLowerInvariant();
+                if (kind == "color")
+                    Set(prop, "value", TypeParser.ParseColor(defaultValue));
+                else if (kind != "texture2d")
+                {
+                    var nums = defaultValue.Split(',').Select(s => s.Trim())
+                        .Select(s => s.Equals("true", StringComparison.OrdinalIgnoreCase) ? 1f
+                                   : s.Equals("false", StringComparison.OrdinalIgnoreCase) ? 0f
+                                   : float.Parse(s, CultureInfo.InvariantCulture)).ToArray();
+                    if (kind == "float") Set(prop, "value", nums[0]);
+                    else if (kind == "boolean") Set(prop, "value", nums[0] != 0);
+                    else Set(prop, "value", new Vector4(nums.ElementAtOrDefault(0), nums.ElementAtOrDefault(1), nums.ElementAtOrDefault(2), nums.ElementAtOrDefault(3)));
+                }
             }
 
-            string propEntry = "{"
-                + $"\"m_Id\": \"prop_{propId}\","
-                + $"\"m_Type\": \"{fullType}\","
-                + $"\"m_DisplayName\": \"{propertyName}\","
-                + $"\"m_ReferenceName\": \"{referenceName}\","
-                + $"\"m_Value\": {defaultValueJson}"
-                + "}";
+            Invoke(graph, "AddGraphInput", prop);
+            SaveGraph(graphPath, graph);
 
-            json = InsertIntoJsonArray(json, "m_Properties", propEntry);
-            WriteGraphFile(graphPath, json);
-
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "graph_path", graphPath },
-                { "property_name", propertyName },
+                { "property_name", (string)Get(prop, "displayName") },
                 { "property_type", propertyType },
-                { "reference_name", referenceName }
+                { "reference_name", (string)Get(prop, "referenceName") }
             };
+            foreach (var kv in ImportStatus(graphPath)) result[kv.Key] = kv.Value;
+            return result;
         }
 
         private static object GetShaderGraphInfo(Dictionary<string, object> p)
         {
             string graphPath = GetStringParam(p, "graph_path");
+            if (string.IsNullOrEmpty(graphPath)) throw new ArgumentException("graph_path is required");
+            var graph = LoadGraph(graphPath);
 
-            if (string.IsNullOrEmpty(graphPath))
-                throw new ArgumentException("graph_path is required");
-
-            string json = ReadGraphFile(graphPath);
-
-            // Extract counts and basic info by scanning the JSON
             var nodes = new List<object>();
-            var edges = new List<object>();
-            var properties = new List<object>();
-
-            // Count nodes
-            int nodeCount = CountJsonArrayEntries(json, "m_Nodes");
-            int edgeCount = CountJsonArrayEntries(json, "m_Edges");
-            int propertyCount = CountJsonArrayEntries(json, "m_Properties");
-
-            // Extract node IDs and types
-            var nodeMatches = Regex.Matches(json, @"""m_Id""\s*:\s*""([^""]+)""[^}]*?""m_Type""\s*:\s*""([^""]+)""");
-            foreach (Match m in nodeMatches)
+            var blocks = new List<object>();
+            foreach (var n in Nodes(graph))
             {
-                if (m.Groups[2].Value.Contains("Node") || m.Groups[2].Value.Contains("ShaderGraph"))
+                var entry = new Dictionary<string, object>
                 {
-                    nodes.Add(new Dictionary<string, object>
-                    {
-                        { "id", m.Groups[1].Value },
-                        { "type", m.Groups[2].Value.Split('.').Last() }
-                    });
-                }
+                    { "id", NodeId(n) },
+                    { "name", NodeName(n) },
+                    { "type", n.GetType().Name },
+                    { "inputs", Slots(n).Where(s => (bool)Get(s, "isInputSlot")).Select(SlotName).ToList() },
+                    { "outputs", Slots(n).Where(s => (bool)Get(s, "isOutputSlot")).Select(SlotName).ToList() }
+                };
+                (n.GetType().Name == "BlockNode" ? blocks : nodes).Add(entry);
             }
 
-            // Extract edge info
-            var edgeMatches = Regex.Matches(json,
-                @"""m_Id""\s*:\s*""(edge_[^""]+)"".*?""m_OutputSlot"".*?""m_Node""\s*:\s*""([^""]+)"".*?""m_Port""\s*:\s*""([^""]+)"".*?""m_InputSlot"".*?""m_Node""\s*:\s*""([^""]+)"".*?""m_Port""\s*:\s*""([^""]+)""",
-                RegexOptions.Singleline);
-            foreach (Match m in edgeMatches)
+            var edges = new List<object>();
+            foreach (var e in ((IEnumerable)Get(graph, "edges")).Cast<object>())
             {
+                var o = Get(e, "outputSlot");
+                var i = Get(e, "inputSlot");
                 edges.Add(new Dictionary<string, object>
                 {
-                    { "id", m.Groups[1].Value },
-                    { "from_node", m.Groups[2].Value },
-                    { "from_port", m.Groups[3].Value },
-                    { "to_node", m.Groups[4].Value },
-                    { "to_port", m.Groups[5].Value }
+                    { "from_node", NodeId(Get(o, "node")) },
+                    { "from_slot", Get(o, "slotId") },
+                    { "to_node", NodeId(Get(i, "node")) },
+                    { "to_slot", Get(i, "slotId") }
                 });
             }
 
-            // Extract property info
-            var propMatches = Regex.Matches(json,
-                @"""m_DisplayName""\s*:\s*""([^""]+)"".*?""m_ReferenceName""\s*:\s*""([^""]+)""",
-                RegexOptions.Singleline);
-            foreach (Match m in propMatches)
+            var properties = new List<object>();
+            foreach (var prop in ((IEnumerable)Get(graph, "properties")).Cast<object>())
             {
                 properties.Add(new Dictionary<string, object>
                 {
-                    { "display_name", m.Groups[1].Value },
-                    { "reference_name", m.Groups[2].Value }
+                    { "display_name", Get(prop, "displayName") },
+                    { "reference_name", Get(prop, "referenceName") },
+                    { "type", prop.GetType().Name }
                 });
             }
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "graph_path", graphPath },
-                { "node_count", nodeCount },
-                { "edge_count", edgeCount },
-                { "property_count", propertyCount },
+                { "node_count", nodes.Count },
+                { "edge_count", edges.Count },
+                { "property_count", properties.Count },
                 { "nodes", nodes },
+                { "output_blocks", blocks },
                 { "edges", edges },
                 { "properties", properties }
             };
-        }
-
-        private static int CountJsonArrayEntries(string json, string arrayKey)
-        {
-            string pattern = $"\"{arrayKey}\"\\s*:\\s*\\[";
-            var match = Regex.Match(json, pattern);
-            if (!match.Success) return 0;
-
-            int bracketPos = json.IndexOf('[', match.Index);
-            // Find closing bracket and count entries by counting top-level commas + 1
-            int depth = 0;
-            int count = 0;
-            bool hasContent = false;
-
-            for (int i = bracketPos; i < json.Length; i++)
-            {
-                char c = json[i];
-                if (c == '[' || c == '{') depth++;
-                else if (c == ']' || c == '}')
-                {
-                    depth--;
-                    if (depth == 0)
-                    {
-                        if (hasContent) count++;
-                        break;
-                    }
-                }
-                else if (c == ',' && depth == 1)
-                {
-                    count++;
-                    hasContent = true;
-                }
-                else if (!char.IsWhiteSpace(c) && depth == 1 && !hasContent)
-                {
-                    hasContent = true;
-                }
-            }
-            return count;
+            foreach (var kv in ImportStatus(graphPath)) result[kv.Key] = kv.Value;
+            return result;
         }
     }
 }
