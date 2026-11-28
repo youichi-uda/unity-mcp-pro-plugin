@@ -29,7 +29,7 @@ namespace UnityMcpPro
 
         private static bool ResolveTypes()
         {
-            if (_typesResolved) return _localizationEditorSettingsType != null;
+            if (_typesResolved && _localizationEditorSettingsType != null) return true;
             _typesResolved = true;
 
             foreach (var asm in AssemblyCompat.GetAssemblies())
@@ -529,8 +529,10 @@ namespace UnityMcpPro
             }
 
             // Create locale
-            var createLocaleMethod = _localeType.GetMethod("CreateLocale",
-                BindingFlags.Public | BindingFlags.Static);
+            // CreateLocale is overloaded (string / LocaleIdentifier / SystemLanguage /
+            // CultureInfo); an untyped GetMethod throws "Ambiguous match found".
+            var createLocaleMethod = _localeIdentifierType == null ? null : _localeType.GetMethod("CreateLocale",
+                BindingFlags.Public | BindingFlags.Static, null, new[] { _localeIdentifierType }, null);
 
             if (createLocaleMethod == null)
             {

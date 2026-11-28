@@ -29,7 +29,9 @@ namespace UnityMcpPro
 
         private static bool ResolveTypes()
         {
-            if (_typesResolved) return _settingsType != null;
+            // Only cache a positive result: the package may be installed later in the
+            // same editor session.
+            if (_typesResolved && _settingsType != null) return true;
 
             _typesResolved = true;
 
@@ -38,13 +40,13 @@ namespace UnityMcpPro
                 try
                 {
                     if (_settingsType == null)
-                        _settingsType = asm.GetType("UnityEditor.AddressableAssets.AddressableAssetSettings");
+                        _settingsType = asm.GetType("UnityEditor.AddressableAssets.Settings.AddressableAssetSettings");
                     if (_defaultObjectType == null)
                         _defaultObjectType = asm.GetType("UnityEditor.AddressableAssets.AddressableAssetSettingsDefaultObject");
                     if (_entryType == null)
-                        _entryType = asm.GetType("UnityEditor.AddressableAssets.AddressableAssetEntry");
+                        _entryType = asm.GetType("UnityEditor.AddressableAssets.Settings.AddressableAssetEntry");
                     if (_groupType == null)
-                        _groupType = asm.GetType("UnityEditor.AddressableAssets.AddressableAssetGroup");
+                        _groupType = asm.GetType("UnityEditor.AddressableAssets.Settings.AddressableAssetGroup");
                     if (_groupSchemaType == null)
                         _groupSchemaType = asm.GetType("UnityEditor.AddressableAssets.Settings.AddressableAssetGroupSchema");
                     if (_bundledSchemaType == null)
