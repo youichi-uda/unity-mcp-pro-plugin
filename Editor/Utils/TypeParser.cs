@@ -122,7 +122,7 @@ namespace UnityMcpPro
                 return unityType;
 
             // Brute-force search all assemblies
-            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            foreach (var assembly in AssemblyCompat.GetAssemblies())
             {
                 foreach (var type in assembly.GetTypes())
                 {

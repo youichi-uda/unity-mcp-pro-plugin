@@ -29,7 +29,7 @@ namespace UnityMcpPro
             string shortName = typeName.Contains(",") ? typeName.Split(',')[0].Trim() : typeName;
             string className = shortName.Contains(".") ? shortName.Substring(shortName.LastIndexOf('.') + 1) : shortName;
 
-            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            foreach (var assembly in AssemblyCompat.GetAssemblies())
             {
                 if (!assembly.FullName.Contains("Animation") && !assembly.FullName.Contains("Rigging"))
                     continue;
@@ -49,7 +49,7 @@ namespace UnityMcpPro
             if (!constraintType.EndsWith("Constraint"))
                 fullName = $"UnityEngine.Animations.Rigging.{constraintType}Constraint";
 
-            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            foreach (var assembly in AssemblyCompat.GetAssemblies())
             {
                 foreach (var t in assembly.GetTypes())
                 {
@@ -106,7 +106,7 @@ namespace UnityMcpPro
                     var rigLayerType = Type.GetType("UnityEngine.Animations.Rigging.RigLayer, Unity.Animation.Rigging");
                     if (rigLayerType == null)
                     {
-                        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+                        foreach (var assembly in AssemblyCompat.GetAssemblies())
                         {
                             foreach (var t in assembly.GetTypes())
                             {
@@ -258,7 +258,7 @@ namespace UnityMcpPro
                 if (addMethod != null)
                 {
                     // Create WeightedTransform
-                    foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+                    foreach (var assembly in AssemblyCompat.GetAssemblies())
                     {
                         foreach (var t in assembly.GetTypes())
                         {
@@ -512,7 +512,7 @@ namespace UnityMcpPro
                         var addMethod = layers.GetType().GetMethod("Add");
                         if (addMethod != null)
                         {
-                            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+                            foreach (var assembly in AssemblyCompat.GetAssemblies())
                             {
                                 foreach (var t in assembly.GetTypes())
                                 {

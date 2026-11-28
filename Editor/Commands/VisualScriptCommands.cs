@@ -32,7 +32,7 @@ namespace UnityMcpPro
             if (_vsChecked) return _vsAssembly;
             _vsChecked = true;
 
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            foreach (var asm in AssemblyCompat.GetAssemblies())
             {
                 if (asm.GetName().Name == "Unity.VisualScripting.Flow" ||
                     asm.GetName().Name == "Unity.VisualScripting.Core")
@@ -46,7 +46,7 @@ namespace UnityMcpPro
 
         private static Assembly GetVSCoreAssembly()
         {
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            foreach (var asm in AssemblyCompat.GetAssemblies())
             {
                 if (asm.GetName().Name == "Unity.VisualScripting.Core")
                     return asm;
@@ -56,7 +56,7 @@ namespace UnityMcpPro
 
         private static Assembly GetVSFlowAssembly()
         {
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            foreach (var asm in AssemblyCompat.GetAssemblies())
             {
                 if (asm.GetName().Name == "Unity.VisualScripting.Flow")
                     return asm;
@@ -75,7 +75,7 @@ namespace UnityMcpPro
         private static Type FindVSType(string typeName)
         {
             // Search across all VS assemblies
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            foreach (var asm in AssemblyCompat.GetAssemblies())
             {
                 string asmName = asm.GetName().Name;
                 if (!asmName.StartsWith("Unity.VisualScripting")) continue;
@@ -277,7 +277,7 @@ namespace UnityMcpPro
             if (unitType == null)
             {
                 // Try full name search
-                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                foreach (var asm in AssemblyCompat.GetAssemblies())
                 {
                     unitType = asm.GetType(vsTypeName, false);
                     if (unitType != null) break;

@@ -33,7 +33,7 @@ namespace UnityMcpPro
 
             _typesResolved = true;
 
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            foreach (var asm in AssemblyCompat.GetAssemblies())
             {
                 try
                 {

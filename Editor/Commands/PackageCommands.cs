@@ -190,7 +190,11 @@ namespace UnityMcpPro
             if (!File.Exists(packagePath))
                 throw new FileNotFoundException($"Package file not found: {packagePath}");
 
+#if UNITY_6000_6_OR_NEWER
+            UnityEditor.AssetPackage.Package.Import(packagePath, false);
+#else
             AssetDatabase.ImportPackage(packagePath, false);
+#endif
 
             return new Dictionary<string, object>
             {

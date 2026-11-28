@@ -123,7 +123,7 @@ namespace UnityMcpPro
         private static Type FindCinemachineTrackType()
         {
             // Search all loaded assemblies for CinemachineTrack
-            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            foreach (var assembly in AssemblyCompat.GetAssemblies())
             {
                 // Try Cinemachine 3.x (com.unity.cinemachine)
                 var type = assembly.GetType("Unity.Cinemachine.CinemachineTrack");

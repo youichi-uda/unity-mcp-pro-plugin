@@ -21,7 +21,7 @@ namespace UnityMcpPro
 
         private static Type FindNetcodeType(string typeName)
         {
-            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            foreach (var assembly in AssemblyCompat.GetAssemblies())
             {
                 foreach (var type in assembly.GetTypes())
                 {

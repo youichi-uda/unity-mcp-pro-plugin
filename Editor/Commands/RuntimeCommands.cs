@@ -182,13 +182,14 @@ public static class McpDynamicScript
 
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var refs = new List<string>();
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            foreach (var asm in AssemblyCompat.GetAssemblies())
             {
                 try
                 {
-                    if (asm.IsDynamic || string.IsNullOrEmpty(asm.Location)) continue;
-                    if (seen.Add(Path.GetFileName(asm.Location)))
-                        refs.Add(asm.Location);
+                    var location = AssemblyCompat.GetPath(asm);
+                    if (string.IsNullOrEmpty(location)) continue;
+                    if (seen.Add(Path.GetFileName(location)))
+                        refs.Add(location);
                 }
                 catch { }
             }
@@ -417,7 +418,7 @@ public static class McpDynamicScript
                 try { Directory.Delete(callDir, true); } catch { }
             }
 
-            return Assembly.Load(bytes);
+            return AssemblyCompat.LoadFromBytes(bytes);
         }
 
         private static Assembly CompileWithCodeDom(string code)

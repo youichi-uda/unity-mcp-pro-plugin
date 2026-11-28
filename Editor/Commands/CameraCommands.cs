@@ -24,7 +24,7 @@ namespace UnityMcpPro
 
         private static Type FindCinemachineType(string typeName)
         {
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            foreach (var asm in AssemblyCompat.GetAssemblies())
             {
                 var type = asm.GetType(typeName);
                 if (type != null) return type;

@@ -45,7 +45,7 @@ namespace UnityMcpPro
 
         private static Type FindType(string fullName)
         {
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            foreach (var asm in AssemblyCompat.GetAssemblies())
             {
                 var t = asm.GetType(fullName);
                 if (t != null) return t;

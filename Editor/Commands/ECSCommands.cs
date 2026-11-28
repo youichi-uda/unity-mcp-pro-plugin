@@ -365,7 +365,7 @@ namespace UnityMcpPro
             var systemTypes = new List<object>();
             bool entitiesPackageFound = false;
 
-            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            foreach (var assembly in AssemblyCompat.GetAssemblies())
             {
                 try
                 {

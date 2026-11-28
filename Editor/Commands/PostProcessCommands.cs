@@ -23,7 +23,7 @@ namespace UnityMcpPro
 
         private static Type FindRenderingType(string typeName)
         {
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            foreach (var asm in AssemblyCompat.GetAssemblies())
             {
                 var type = asm.GetType(typeName);
                 if (type != null) return type;
@@ -59,7 +59,7 @@ namespace UnityMcpPro
             }
 
             // Fallback: search all assemblies for matching name
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            foreach (var asm in AssemblyCompat.GetAssemblies())
             {
                 foreach (var type in asm.GetTypes())
                 {

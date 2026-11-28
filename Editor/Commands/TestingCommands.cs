@@ -338,7 +338,7 @@ namespace UnityMcpPro
 #endif
 
             // Search TMP text via reflection
-            var tmpTextType = AppDomain.CurrentDomain.GetAssemblies()
+            var tmpTextType = AssemblyCompat.GetAssemblies()
                 .SelectMany(a => { try { return a.GetTypes(); } catch { return Type.EmptyTypes; } })
                 .FirstOrDefault(t => t.FullName == "TMPro.TMP_Text");
 
