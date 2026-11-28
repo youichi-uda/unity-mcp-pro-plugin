@@ -14,6 +14,9 @@ Tested live on Unity 6000.6.11f1 (URP 17.6): 0 compile errors, 0 warnings.
   - ECS and Netcode generators require their package.
   - Inspector and drawer generators require the target type to exist.
   - Interaction input follows Active Input Handling.
+- `run_tests` returns Test Runner results (EditMode directly; PlayMode via `get_test_report`).
+- `save_scene` / `open_scene` no longer open a modal Save dialog on untitled scenes (`open_scene` gained `discard_unsaved`).
+- Addressables tools find the package (wrong namespace before), and group entries are listed. Localization `create_string_table` no longer throws "Ambiguous match found".
 - `play_scene` errors while compiling.
 - Asset paths accept an `Assets/` prefix.
 - `create_material` uses the pipeline's default shader.
