@@ -211,6 +211,19 @@ namespace UnityMcpPro
 #endif
         }
 
+        /// <summary>
+        /// Code generators must not write scripts that reference a package that isn't
+        /// installed: the resulting compile error blocks every domain reload (and Play Mode)
+        /// for the whole project until the user deletes the file.
+        /// </summary>
+        protected static void RequirePackageType(string assemblyQualifiedTypeName, string packageId, string toolName)
+        {
+            if (Type.GetType(assemblyQualifiedTypeName) == null)
+                throw new InvalidOperationException(
+                    $"{toolName} generates code that needs the '{packageId}' package, which is not installed. " +
+                    $"Install it first (add_package identifier: '{packageId}'), then retry.");
+        }
+
         protected static object GetSerializedPropertyValue(SerializedProperty prop)
         {
             switch (prop.propertyType)

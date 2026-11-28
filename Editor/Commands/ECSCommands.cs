@@ -21,6 +21,7 @@ namespace UnityMcpPro
         private static object CreateECSComponent(Dictionary<string, object> p)
         {
             ThrowIfPlaying("create_ecs_component");
+            RequirePackageType("Unity.Entities.IComponentData, Unity.Entities", "com.unity.entities", "create_ecs_component");
 
             string name = GetStringParam(p, "name");
             if (string.IsNullOrEmpty(name))
@@ -91,6 +92,7 @@ namespace UnityMcpPro
         private static object CreateECSSystem(Dictionary<string, object> p)
         {
             ThrowIfPlaying("create_ecs_system");
+            RequirePackageType("Unity.Entities.IComponentData, Unity.Entities", "com.unity.entities", "create_ecs_system");
 
             string name = GetStringParam(p, "name");
             if (string.IsNullOrEmpty(name))
@@ -271,6 +273,7 @@ namespace UnityMcpPro
         private static object CreateECSAuthoring(Dictionary<string, object> p)
         {
             ThrowIfPlaying("create_ecs_authoring");
+            RequirePackageType("Unity.Entities.IComponentData, Unity.Entities", "com.unity.entities", "create_ecs_authoring");
 
             string name = GetStringParam(p, "name");
             string componentName = GetStringParam(p, "component_name");

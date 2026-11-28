@@ -45,6 +45,10 @@ namespace UnityMcpPro
                 if (targetType != null) break;
             }
 
+            if (targetType == null)
+                throw new ArgumentException(
+                    $"MonoBehaviour '{className}' not found in the compiled project. Create it (and wait for compilation) before generating its inspector.");
+
             string scriptPath = GetStringParam(p, "script_path", $"Assets/Editor/{className}Editor.cs");
             if (!scriptPath.EndsWith(".cs"))
                 scriptPath += ".cs";
@@ -420,6 +424,21 @@ namespace UnityMcpPro
             };
         }
 
+        private static bool TypeExists(string name)
+        {
+            foreach (var assembly in AssemblyCompat.GetAssemblies())
+            {
+                try
+                {
+                    foreach (var type in assembly.GetTypes())
+                        if (type.Name == name || type.FullName == name)
+                            return true;
+                }
+                catch (ReflectionTypeLoadException) { }
+            }
+            return false;
+        }
+
         private static object CreatePropertyDrawer(Dictionary<string, object> p)
         {
             ThrowIfPlaying("create_property_drawer");
@@ -427,6 +446,11 @@ namespace UnityMcpPro
             string targetType = GetStringParam(p, "target_type");
             if (string.IsNullOrEmpty(targetType))
                 throw new ArgumentException("target_type is required");
+
+            // typeof(X) on a type that doesn't exist breaks the whole project's compile.
+            if (!TypeExists(targetType))
+                throw new ArgumentException(
+                    $"Type '{targetType}' not found in the compiled project. Create it (and wait for compilation) before generating its property drawer.");
 
             string scriptPath = GetStringParam(p, "script_path", $"Assets/Editor/{targetType}Drawer.cs");
             string layout = GetStringParam(p, "layout", "single_line");

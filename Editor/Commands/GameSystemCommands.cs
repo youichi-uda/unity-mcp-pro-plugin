@@ -1351,7 +1351,14 @@ namespace UnityMcpPro
             string targetPath = GetStringParam(p, "target");
             float interactionRange = GetFloatParam(p, "interaction_range", 2f);
             string interactionKey = GetStringParam(p, "interaction_key", "E");
-            bool useNewInputSystem = GetBoolParam(p, "use_new_input_system", false);
+            // Default follows Active Input Handling: legacy Input.GetKey throws at runtime
+            // when only the new Input System is enabled (Unity 6 template default).
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+            const bool inputSystemOnly = true;
+#else
+            const bool inputSystemOnly = false;
+#endif
+            bool useNewInputSystem = GetBoolParam(p, "use_new_input_system", inputSystemOnly);
             string scriptPath = GetStringParam(p, "script_path", "Assets/Scripts/Systems/InteractionSystem.cs");
 
             if (string.IsNullOrEmpty(targetPath))

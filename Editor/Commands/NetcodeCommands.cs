@@ -203,6 +203,7 @@ namespace UnityMcpPro
         private static object CreateNetworkBehaviour(Dictionary<string, object> p)
         {
             ThrowIfPlaying("create_network_behaviour");
+            RequirePackageType("Unity.Netcode.NetworkBehaviour, Unity.Netcode.Runtime", "com.unity.netcode.gameobjects", "create_network_behaviour");
 
             string name = GetStringParam(p, "name");
             if (string.IsNullOrEmpty(name))
