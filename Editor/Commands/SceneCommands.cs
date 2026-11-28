@@ -129,7 +129,22 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(path))
                 path = scene.path;
 
-            EditorSceneManager.SaveScene(scene, path);
+            // An untitled scene with no path makes SaveScene open a modal "Save Scene"
+            // file dialog, which freezes the editor for every automation client until a
+            // human closes it. Require an explicit path instead.
+            if (string.IsNullOrEmpty(path))
+                throw new System.ArgumentException(
+                    "The active scene has never been saved. Pass path (e.g. 'Assets/Scenes/Main.unity').");
+            if (!path.StartsWith("Assets/") && !path.StartsWith("Packages/"))
+                path = "Assets/" + path.TrimStart('/');
+            if (!path.EndsWith(".unity"))
+                path += ".unity";
+            var dir = System.IO.Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+                System.IO.Directory.CreateDirectory(dir);
+
+            if (!EditorSceneManager.SaveScene(scene, path))
+                throw new System.InvalidOperationException($"Unity could not save the scene to {path}");
             return Success($"Scene saved to {path}");
         }
 
