@@ -56,31 +56,79 @@ namespace UnityMcpPro
                 go.transform.SetParent(parent.transform, false);
             }
 
-            if (FindFirstObjectByTypeCompat<EventSystem>() == null)
-            {
-                var esGo = new GameObject("EventSystem");
-                esGo.AddComponent<EventSystem>();
-#if HAS_INPUT_SYSTEM
-                // Prefer new Input System when available
-                var inputModuleType = System.Type.GetType(
-                    "UnityEngine.InputSystem.UI.InputSystemUIInputModule, Unity.InputSystem");
-                if (inputModuleType != null)
-                    esGo.AddComponent(inputModuleType);
-                else
-                    esGo.AddComponent<StandaloneInputModule>();
-#else
-                esGo.AddComponent<StandaloneInputModule>();
-#endif
-                Undo.RegisterCreatedObjectUndo(esGo, "MCP: Create EventSystem");
-            }
+            string inputModule = EnsureEventSystem();
 
             return new Dictionary<string, object>
             {
                 { "success", true },
                 { "name", go.name },
                 { "renderMode", canvas.renderMode.ToString() },
-                { "path", GetGameObjectPath(go) }
+                { "path", GetGameObjectPath(go) },
+                { "eventSystemInputModule", inputModule }
             };
+        }
+
+        // UI input module matching Player Settings > Active Input Handling.
+        // ENABLE_INPUT_SYSTEM / ENABLE_LEGACY_INPUT_MANAGER are set by Unity from that
+        // setting; HAS_INPUT_SYSTEM only says the package is installed. With the new
+        // Input System as the only backend, StandaloneInputModule throws every frame,
+        // so use InputSystemUIInputModule (resolved by reflection: no hard dependency).
+        private static Type GetInputSystemUIModuleType()
+        {
+#if HAS_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
+            return Type.GetType("UnityEngine.InputSystem.UI.InputSystemUIInputModule, Unity.InputSystem");
+#else
+            return null;
+#endif
+        }
+
+        private static bool LegacyInputEnabled()
+        {
+#if ENABLE_LEGACY_INPUT_MANAGER
+            return true;
+#else
+            return false;
+#endif
+        }
+
+        /// <summary>
+        /// Make sure the scene has an EventSystem with an input module that works with the
+        /// project's active input handling. Returns the input module type name in use.
+        /// </summary>
+        internal static string EnsureEventSystem()
+        {
+            var newModuleType = GetInputSystemUIModuleType();
+            var es = FindFirstObjectByTypeCompat<EventSystem>();
+            if (es == null)
+            {
+                var esGo = new GameObject("EventSystem");
+                Undo.RegisterCreatedObjectUndo(esGo, "MCP: Create EventSystem");
+                es = esGo.AddComponent<EventSystem>();
+            }
+
+            var existing = es.GetComponent<BaseInputModule>();
+            if (newModuleType != null)
+            {
+                if (existing != null && existing.GetType() == newModuleType)
+                    return newModuleType.Name;
+                // Swap a legacy module out when the old Input Manager is disabled
+                // (it would throw InvalidOperationException every frame).
+                if (existing is StandaloneInputModule && !LegacyInputEnabled())
+                {
+                    Undo.DestroyObjectImmediate(existing);
+                    existing = null;
+                }
+                if (existing == null)
+                {
+                    Undo.AddComponent(es.gameObject, newModuleType);
+                    return newModuleType.Name;
+                }
+                return existing.GetType().Name;
+            }
+
+            if (existing == null)
+                existing = Undo.AddComponent<StandaloneInputModule>(es.gameObject);
+            return existing.GetType().Name;
         }
 
         private static object AddUIElement(Dictionary<string, object> p)
