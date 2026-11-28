@@ -302,7 +302,7 @@ namespace UnityMcpPro
                     var entriesProp = _groupType.GetProperty("entries", BindingFlags.Public | BindingFlags.Instance);
                     var isDefaultProp = _groupType.GetProperty("IsDefaultGroup", BindingFlags.Public | BindingFlags.Instance);
 
-                    var entries = entriesProp?.GetValue(group) as System.Collections.IList;
+                    var entries = entriesProp?.GetValue(group) as System.Collections.IEnumerable /* ICollection, not IList */;
 
                     var entryList = new List<object>();
                     if (entries != null)
@@ -337,7 +337,7 @@ namespace UnityMcpPro
                     groupList.Add(new Dictionary<string, object>
                     {
                         { "name", gNameProp?.GetValue(group)?.ToString() ?? "" },
-                        { "isDefault", isDefaultProp?.GetValue(group) ?? false },
+                        { "isDefault", _groupType.GetMethod("IsDefaultGroup", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null)?.Invoke(group, null) ?? false },
                         { "entryCount", entryList.Count },
                         { "entries", entryList }
                     });
@@ -380,7 +380,7 @@ namespace UnityMcpPro
                     string gName = gNameProp?.GetValue(group)?.ToString() ?? "Unknown";
 
                     var entriesProp = _groupType.GetProperty("entries", BindingFlags.Public | BindingFlags.Instance);
-                    var entries = entriesProp?.GetValue(group) as System.Collections.IList;
+                    var entries = entriesProp?.GetValue(group) as System.Collections.IEnumerable /* ICollection, not IList */;
 
                     if (entries == null) continue;
 

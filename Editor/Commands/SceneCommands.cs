@@ -110,10 +110,22 @@ namespace UnityMcpPro
             if (!System.IO.File.Exists(path))
                 throw new System.ArgumentException($"Scene file not found: {path}");
 
-            // Auto-save modified scenes without dialog to avoid blocking MCP operations
-            var currentScene = SceneManager.GetActiveScene();
-            if (currentScene.isDirty)
-                EditorSceneManager.SaveScene(currentScene);
+            // Auto-save modified scenes without dialog to avoid blocking MCP operations.
+            // An untitled scene can't be saved without the modal "Save Scene" file
+            // dialog (which froze the editor), so it must be saved with a path or
+            // explicitly discarded.
+            bool discard = GetBoolParam(p, "discard_unsaved", false);
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var s = SceneManager.GetSceneAt(i);
+                if (!s.isDirty) continue;
+                if (!string.IsNullOrEmpty(s.path))
+                    EditorSceneManager.SaveScene(s);
+                else if (!discard)
+                    throw new System.InvalidOperationException(
+                        "The current scene is untitled and has unsaved changes. Save it first with save_scene (path: ...), " +
+                        "or pass discard_unsaved: true to drop them.");
+            }
 
             EditorSceneManager.OpenScene(path);
 
