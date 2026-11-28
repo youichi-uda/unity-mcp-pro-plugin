@@ -333,7 +333,10 @@ public static class McpDynamicScript
             var callDir    = Path.Combine(Path.GetTempPath(), "UnityMcpPro", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(callDir);
             var sourceFile = Path.Combine(callDir, "McpDynamic.cs");
-            var outputDll  = Path.Combine(callDir, "McpDynamic.dll");
+            // Unique assembly name per call: Unity 6000.6's assembly loading hands back the
+            // already-loaded assembly for a repeated name, so every call after the first
+            // silently re-ran the FIRST script ("McpDynamic" each time).
+            var outputDll  = Path.Combine(callDir, "McpDynamic_" + Path.GetFileName(callDir) + ".dll");
             var rspFile    = Path.Combine(callDir, "McpDynamic.rsp");
 
             File.WriteAllText(sourceFile, code);
