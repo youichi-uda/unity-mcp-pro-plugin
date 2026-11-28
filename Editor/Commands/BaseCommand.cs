@@ -164,17 +164,19 @@ namespace UnityMcpPro
             throw new ArgumentException($"Component '{componentName}' not found on {go.name}");
         }
 
-        // Unity 6000.5 deprecated the FindObjectsByType / FindFirstObjectByType
-        // overloads that take a FindObjectsSortMode; the replacement overloads it
-        // points to do not exist before 6000.5. Route calls through these guarded
-        // wrappers so the plugin stays warning-free on 6000.5 while still compiling
-        // on 2021.3+. The pre-6000.5 branch keeps the exact original overload.
+        // Version-guarded scene object queries:
+        //  - 6000.5+ deprecated the FindObjectsSortMode overloads and FindFirstObjectByType;
+        //    the replacement overloads do not exist before 6000.5.
+        //  - FindObjectsByType itself only exists from 2021.3.18 / 2022.2.5, so 2021.3.x and
+        //    2022.1/2022.2 (all patches) use FindObjectsOfType, which is not obsolete there.
         protected static T[] FindObjectsByTypeCompat<T>() where T : UnityEngine.Object
         {
 #if UNITY_6000_5_OR_NEWER
             return UnityEngine.Object.FindObjectsByType<T>(FindObjectsInactive.Exclude);
-#else
+#elif UNITY_2022_3_OR_NEWER
             return UnityEngine.Object.FindObjectsByType<T>(FindObjectsSortMode.None);
+#else
+            return UnityEngine.Object.FindObjectsOfType<T>();
 #endif
         }
 
@@ -182,27 +184,30 @@ namespace UnityMcpPro
         {
 #if UNITY_6000_5_OR_NEWER
             return UnityEngine.Object.FindObjectsByType(type, FindObjectsInactive.Exclude);
-#else
+#elif UNITY_2022_3_OR_NEWER
             return UnityEngine.Object.FindObjectsByType(type, FindObjectsSortMode.None);
+#else
+            return UnityEngine.Object.FindObjectsOfType(type);
 #endif
         }
 
         protected static UnityEngine.Object[] FindObjectsByTypeCompat(Type type, bool includeInactive)
         {
-            var inactive = includeInactive ? FindObjectsInactive.Include : FindObjectsInactive.Exclude;
 #if UNITY_6000_5_OR_NEWER
-            return UnityEngine.Object.FindObjectsByType(type, inactive);
+            return UnityEngine.Object.FindObjectsByType(type, includeInactive ? FindObjectsInactive.Include : FindObjectsInactive.Exclude);
+#elif UNITY_2022_3_OR_NEWER
+            return UnityEngine.Object.FindObjectsByType(type, includeInactive ? FindObjectsInactive.Include : FindObjectsInactive.Exclude, FindObjectsSortMode.None);
 #else
-            return UnityEngine.Object.FindObjectsByType(type, inactive, FindObjectsSortMode.None);
+            return UnityEngine.Object.FindObjectsOfType(type, includeInactive);
 #endif
         }
 
         protected static T FindFirstObjectByTypeCompat<T>() where T : UnityEngine.Object
         {
-#if UNITY_6000_5_OR_NEWER
+#if UNITY_2022_3_OR_NEWER
             return UnityEngine.Object.FindAnyObjectByType<T>();
 #else
-            return UnityEngine.Object.FindFirstObjectByType<T>();
+            return UnityEngine.Object.FindObjectOfType<T>();
 #endif
         }
 

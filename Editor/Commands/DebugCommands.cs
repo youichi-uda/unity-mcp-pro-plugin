@@ -231,19 +231,7 @@ namespace UnityMcpPro
             if (t == null)
                 throw new ArgumentException($"Type not found: {typeName}");
 
-            // Use FindObjectsByType (Unity 2023+) or fallback
-            UnityEngine.Object[] objects;
-            try
-            {
-                objects = FindObjectsByTypeCompat(t, includeInactive);
-            }
-            catch
-            {
-                // Older Unity fallback
-                #pragma warning disable CS0618
-                objects = UnityEngine.Object.FindObjectsOfType(t);
-                #pragma warning restore CS0618
-            }
+            UnityEngine.Object[] objects = FindObjectsByTypeCompat(t, includeInactive);
 
             var results = new List<object>();
             foreach (var obj in objects)
