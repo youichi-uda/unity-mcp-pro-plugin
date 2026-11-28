@@ -164,6 +164,16 @@ namespace UnityMcpPro
             };
         }
 
+        private static void FlipVertically(Texture2D tex)
+        {
+            int w = tex.width, h = tex.height;
+            var src = tex.GetPixels32();
+            var dst = new Color32[src.Length];
+            for (int y = 0; y < h; y++)
+                Array.Copy(src, y * w, dst, (h - 1 - y) * w, w);
+            tex.SetPixels32(dst);
+        }
+
         /// <summary>
         /// Reads the Game View's backing RenderTexture via reflection.
         /// Returns the full composited frame (including ScreenSpaceOverlay UI)
@@ -200,8 +210,16 @@ namespace UnityMcpPro
                 RenderTexture.active = rt;
                 var tex = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false);
                 tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0);
-                tex.Apply();
                 RenderTexture.active = prevActive;
+
+                // The Game View's target texture is stored top-down on APIs whose UV
+                // origin is at the top (D3D11/12, Metal, Vulkan) and the Game View flips
+                // it when drawing, so a raw ReadPixels of it comes out upside down there.
+                // Verified on D3D11 / Unity 6000.6: unflipped captures had the UI at the
+                // bottom and mirrored text.
+                if (SystemInfo.graphicsUVStartsAtTop)
+                    FlipVertically(tex);
+                tex.Apply();
 
                 return tex;
             }
