@@ -7,9 +7,13 @@
     "Unity.AI.Navigation.Editor",
     "Unity.InputSystem",
     "Unity.Timeline",
-    "Unity.Timeline.Editor"
+    "Unity.Timeline.Editor",
+    "UnityEditor.TestRunner",
+    "UnityEngine.TestRunner"
   ],
-  "includePlatforms": ["Editor"],
+  "includePlatforms": [
+    "Editor"
+  ],
   "excludePlatforms": [],
   "allowUnsafeCode": false,
   "overrideReferences": false,
@@ -36,6 +40,11 @@
       "name": "com.unity.timeline",
       "expression": "",
       "define": "HAS_TIMELINE"
+    },
+    {
+      "name": "com.unity.test-framework",
+      "expression": "",
+      "define": "HAS_TEST_FRAMEWORK"
     }
   ],
   "noEngineReferences": false

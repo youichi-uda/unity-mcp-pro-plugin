@@ -37,6 +37,16 @@ namespace UnityMcpPro
             string filter = GetStringParam(p, "filter");
             string category = GetStringParam(p, "category");
 
+#if HAS_TEST_FRAMEWORK
+            // EditMode: synchronous run, results returned directly. PlayMode: results
+            // arrive after the domain reload; read them with get_test_report.
+            var summary = UnityTestRunCollector.Run(testMode, filter, category);
+            summary["success"] = true;
+            if (testMode == "play")
+                summary["message"] = "PlayMode tests started; call get_test_report for results when state is 'completed'.";
+            return summary;
+#else
+
             try
             {
                 // Use reflection to access TestRunnerApi
@@ -116,6 +126,7 @@ namespace UnityMcpPro
                     { "error", ex.Message }
                 };
             }
+#endif
         }
 
         private static object RunTestScenario(Dictionary<string, object> p)
@@ -495,7 +506,11 @@ namespace UnityMcpPro
                 { "passed", passed },
                 { "failed", failed },
                 { "passRate", totalTests > 0 ? Math.Round((double)passed / totalTests * 100, 1) : 0 },
-                { "results", _testResults }
+                { "results", _testResults },
+#if HAS_TEST_FRAMEWORK
+                // Unity Test Runner (run_tests) results, separate from scenario assertions above
+                { "unity_test_run", UnityTestRunCollector.Instance.Summary() },
+#endif
             };
         }
     }
