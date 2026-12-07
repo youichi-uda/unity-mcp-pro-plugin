@@ -118,7 +118,7 @@ Run multiple Unity editors simultaneously on ports `6605`-`6609`. Set the `UNITY
 - [Website](https://unity-mcp.abyo.net/)
 - [Unity Asset Store](https://u3d.as/3TYe) — AI Bridge for Unity (MCP Pro)
 - [MCP Server (itch.io)](https://y1uda.itch.io/unity-mcp-pro)
-- [Discord](https://discord.gg/TMH2648mS2)
+- [Discord](https://discord.gg/YtzTJgQgJD)
 
 ## License
 
