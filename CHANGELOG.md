@@ -2,6 +2,11 @@
 
 Unity MCP Pro editor plugin. The MCP server is distributed separately (itch.io).
 
+## [1.5.1] - 2026-12-09
+
+### Fixed
+- In a project without `com.unity.test-framework`, the plugin's tests in `Editor/Tests` failed to compile (hundreds of `CS0246` errors about `NUnit` / `TestFixture`), and the plugin did not load. The tests assembly now compiles only when the Test Framework package is installed (`versionDefines` → `UNITY_MCP_HAS_TESTFW` in `defineConstraints`). Found on macOS; not specific to macOS.
+
 ## [1.5.0] - 2026-11-28
 Tested live on Unity 6000.6.11f1 (URP 17.6): 0 compile errors, 0 warnings.
 

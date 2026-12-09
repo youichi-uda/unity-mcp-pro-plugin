@@ -2,7 +2,9 @@
   "name": "com.unity-mcp-pro.editor.tests",
   "rootNamespace": "UnityMcpPro.Tests",
   "references": [
-    "com.unity-mcp-pro.editor"
+    "com.unity-mcp-pro.editor",
+    "UnityEngine.TestRunner",
+    "UnityEditor.TestRunner"
   ],
   "includePlatforms": ["Editor"],
   "excludePlatforms": [],
@@ -13,8 +15,15 @@
   ],
   "autoReferenced": false,
   "defineConstraints": [
-    "UNITY_INCLUDE_TESTS"
+    "UNITY_INCLUDE_TESTS",
+    "UNITY_MCP_HAS_TESTFW"
   ],
-  "versionDefines": [],
+  "versionDefines": [
+    {
+      "name": "com.unity.test-framework",
+      "expression": "",
+      "define": "UNITY_MCP_HAS_TESTFW"
+    }
+  ],
   "noEngineReferences": false
 }
