@@ -18,7 +18,7 @@ namespace UnityMcpPro
 #if UNITY_6000_6_OR_NEWER
             return UnityEngine.Assemblies.CurrentAssemblies.GetLoadedAssemblies().ToArray();
 #else
-            return AssemblyCompat.GetAssemblies();
+            return AppDomain.CurrentDomain.GetAssemblies();
 #endif
         }
 
