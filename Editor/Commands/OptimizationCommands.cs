@@ -21,6 +21,17 @@ namespace UnityMcpPro
             router.Register("analyze_overdraw", AnalyzeOverdraw);
         }
 
+        // AreStaticEditorFlagsSet is obsolete (UnityUpgradable) in Unity 7. Leaving the call in makes
+        // the editor ask the user for consent to rewrite the plugin's sources.
+        private static bool HasStaticFlag(GameObject go, StaticEditorFlags flag)
+        {
+#if UNITY_7000_0_OR_NEWER
+            return GameObjectUtility.AllStaticEditorFlagsSet(go, flag);
+#else
+            return GameObjectUtility.AreStaticEditorFlagsSet(go, flag);
+#endif
+        }
+
         private static object AnalyzeDrawCalls(Dictionary<string, object> p)
         {
             var scene = SceneManager.GetActiveScene();
@@ -42,7 +53,7 @@ namespace UnityMcpPro
                     if (!renderer.enabled) continue;
                     totalRenderers++;
 
-                    bool isStatic = GameObjectUtility.AreStaticEditorFlagsSet(
+                    bool isStatic = HasStaticFlag(
                         renderer.gameObject, StaticEditorFlags.BatchingStatic);
 
                     if (isStatic)
@@ -84,7 +95,7 @@ namespace UnityMcpPro
                 foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
                 {
                     if (!renderer.enabled) continue;
-                    bool isStatic = GameObjectUtility.AreStaticEditorFlagsSet(
+                    bool isStatic = HasStaticFlag(
                         renderer.gameObject, StaticEditorFlags.BatchingStatic);
                     if (isStatic) continue;
 
@@ -561,7 +572,7 @@ namespace UnityMcpPro
                     if (!renderer.enabled) continue;
                     totalRenderers++;
 
-                    bool isStatic = GameObjectUtility.AreStaticEditorFlagsSet(
+                    bool isStatic = HasStaticFlag(
                         renderer.gameObject, StaticEditorFlags.BatchingStatic);
                     if (!isStatic) nonStaticRenderers++;
 

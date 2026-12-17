@@ -2,6 +2,15 @@
 
 Unity MCP Pro editor plugin. The MCP server is distributed separately (itch.io).
 
+## [Unreleased]
+Tried on the Unity 7 beta (7000.0.0b2, URP 17.7) and again on 6000.6.11f1.
+
+### Fixed
+- Unity 2021.3 to 6000.5: tools that search the loaded assemblies overflowed the stack and could take the editor down (`AssemblyCompat.GetAssemblies` called itself). Regression in 1.5.0.
+- Unity 7: the editor asked for consent to update the plugin's scripts (`GameObjectUtility.AreStaticEditorFlagsSet` is obsolete there).
+- Unity 7: `get_rig_info` failed when Animation Rigging is not installed. Rigging types are now matched by full name, because Unity 7 has its own `Unity.Animations.RigBuilder`.
+- Unity 7: no compile warnings from the plugin (obsolete Built-in Render Pipeline quality settings, Sprite Atlas V1, and the UAL0010 / UAL0013 static-field analyzers).
+
 ## [1.5.1] - 2026-12-09
 
 ### Fixed

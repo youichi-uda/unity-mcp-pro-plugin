@@ -10,6 +10,8 @@ namespace UnityMcpPro
     {
         private const string RigBuilderTypeName = "UnityEngine.Animations.Rigging.RigBuilder, Unity.Animation.Rigging";
         private const string RigTypeName = "UnityEngine.Animations.Rigging.Rig, Unity.Animation.Rigging";
+        private const string RigLayerTypeName = "UnityEngine.Animations.Rigging.RigLayer, Unity.Animation.Rigging";
+        private const string WeightedTransformTypeName = "UnityEngine.Animations.Rigging.WeightedTransform, Unity.Animation.Rigging";
 
         public static void Register(CommandRouter router)
         {
@@ -27,15 +29,16 @@ namespace UnityMcpPro
 
             // Search all assemblies
             string shortName = typeName.Contains(",") ? typeName.Split(',')[0].Trim() : typeName;
-            string className = shortName.Contains(".") ? shortName.Substring(shortName.LastIndexOf('.') + 1) : shortName;
 
+            // Match the full name only: Unity 7 has its own Unity.Animations.RigBuilder (a struct)
+            // in UnityEngine.AnimationCoreModule, which a short-name match would return.
             foreach (var assembly in AssemblyCompat.GetAssemblies())
             {
                 if (!assembly.FullName.Contains("Animation") && !assembly.FullName.Contains("Rigging"))
                     continue;
                 foreach (var t in assembly.GetTypes())
                 {
-                    if (t.Name == className || t.FullName == shortName)
+                    if (t.FullName == shortName)
                         return t;
                 }
             }
@@ -53,6 +56,7 @@ namespace UnityMcpPro
             {
                 foreach (var t in assembly.GetTypes())
                 {
+                    if (!typeof(Component).IsAssignableFrom(t)) continue;
                     if (t.FullName == fullName || t.Name == constraintType + "Constraint" || t.Name == constraintType)
                         return t;
                 }
@@ -103,22 +107,7 @@ namespace UnityMcpPro
                 if (addMethod != null)
                 {
                     // Create RigLayer struct/class
-                    var rigLayerType = Type.GetType("UnityEngine.Animations.Rigging.RigLayer, Unity.Animation.Rigging");
-                    if (rigLayerType == null)
-                    {
-                        foreach (var assembly in AssemblyCompat.GetAssemblies())
-                        {
-                            foreach (var t in assembly.GetTypes())
-                            {
-                                if (t.Name == "RigLayer")
-                                {
-                                    rigLayerType = t;
-                                    break;
-                                }
-                            }
-                            if (rigLayerType != null) break;
-                        }
-                    }
+                    var rigLayerType = GetRiggingType(RigLayerTypeName);
 
                     if (rigLayerType != null)
                     {
@@ -258,22 +247,12 @@ namespace UnityMcpPro
                 if (addMethod != null)
                 {
                     // Create WeightedTransform
-                    foreach (var assembly in AssemblyCompat.GetAssemblies())
+                    var ctor = GetRiggingType(WeightedTransformTypeName)?.GetConstructor(new[] { typeof(Transform), typeof(float) });
+                    if (ctor != null)
                     {
-                        foreach (var t in assembly.GetTypes())
-                        {
-                            if (t.Name == "WeightedTransform")
-                            {
-                                var ctor = t.GetConstructor(new[] { typeof(Transform), typeof(float) });
-                                if (ctor != null)
-                                {
-                                    var wt = ctor.Invoke(new object[] { source, 1f });
-                                    addMethod.Invoke(sourceObjects, new[] { wt });
-                                    sourceObjectsProp.SetValue(data, sourceObjects);
-                                }
-                                return;
-                            }
-                        }
+                        var wt = ctor.Invoke(new object[] { source, 1f });
+                        addMethod.Invoke(sourceObjects, new[] { wt });
+                        sourceObjectsProp.SetValue(data, sourceObjects);
                     }
                 }
             }
@@ -512,29 +491,20 @@ namespace UnityMcpPro
                         var addMethod = layers.GetType().GetMethod("Add");
                         if (addMethod != null)
                         {
-                            foreach (var assembly in AssemblyCompat.GetAssemblies())
+                            var rigLayerType = GetRiggingType(RigLayerTypeName);
+                            var ctor = rigLayerType?.GetConstructor(new[] { rigType, typeof(bool) });
+                            if (ctor != null)
                             {
-                                foreach (var t in assembly.GetTypes())
+                                var layer = ctor.Invoke(new object[] { rigComponent, true });
+                                addMethod.Invoke(layers, new[] { layer });
+                            }
+                            else
+                            {
+                                ctor = rigLayerType?.GetConstructor(new[] { rigType });
+                                if (ctor != null)
                                 {
-                                    if (t.Name == "RigLayer")
-                                    {
-                                        var ctor = t.GetConstructor(new[] { rigType, typeof(bool) });
-                                        if (ctor != null)
-                                        {
-                                            var layer = ctor.Invoke(new object[] { rigComponent, true });
-                                            addMethod.Invoke(layers, new[] { layer });
-                                        }
-                                        else
-                                        {
-                                            ctor = t.GetConstructor(new[] { rigType });
-                                            if (ctor != null)
-                                            {
-                                                var layer = ctor.Invoke(new object[] { rigComponent });
-                                                addMethod.Invoke(layers, new[] { layer });
-                                            }
-                                        }
-                                        break;
-                                    }
+                                    var layer = ctor.Invoke(new object[] { rigComponent });
+                                    addMethod.Invoke(layers, new[] { layer });
                                 }
                             }
                         }

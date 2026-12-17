@@ -438,6 +438,7 @@ namespace UnityMcpPro
             };
         }
 
+#pragma warning disable CS0618 // Obsolete in Unity 7 (Built-in Render Pipeline settings), still functional
         private static object SetRenderPipelineSettings(Dictionary<string, object> p)
         {
             ThrowIfPlaying("set_render_pipeline_settings");
@@ -510,6 +511,8 @@ namespace UnityMcpPro
             };
         }
 
+#pragma warning restore CS0618
+
         private static object GetEnvironmentInfo(Dictionary<string, object> p)
         {
             // Lighting info
@@ -561,6 +564,7 @@ namespace UnityMcpPro
                 }
             }
 
+#pragma warning disable CS0618 // Obsolete in Unity 7 (Built-in Render Pipeline settings), still functional
             // Quality settings
             var qualityInfo = new Dictionary<string, object>
             {
@@ -572,6 +576,7 @@ namespace UnityMcpPro
                 { "pixelLightCount", QualitySettings.pixelLightCount },
                 { "textureMipmapLimit", QualitySettings.globalTextureMipmapLimit }
             };
+#pragma warning restore CS0618
 
             return new Dictionary<string, object>
             {

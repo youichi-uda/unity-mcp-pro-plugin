@@ -61,6 +61,7 @@ namespace UnityMcpPro
                         return new Dictionary<string, object> { { key, playerSettings[key] } };
                     return playerSettings;
 
+#pragma warning disable CS0618 // Obsolete in Unity 7 (Built-in Render Pipeline settings), still functional
                 case "quality":
                     return new Dictionary<string, object>
                     {
@@ -71,6 +72,7 @@ namespace UnityMcpPro
                         { "shadowDistance", QualitySettings.shadowDistance },
                         { "shadowResolution", QualitySettings.shadowResolution.ToString() }
                     };
+#pragma warning restore CS0618
 
                 case "physics":
                     return new Dictionary<string, object>
@@ -335,7 +337,9 @@ namespace UnityMcpPro
                     {
                         case "vsynccount": QualitySettings.vSyncCount = int.Parse(strVal); break;
                         case "antialiasing": QualitySettings.antiAliasing = int.Parse(strVal); break;
+#pragma warning disable CS0618 // Obsolete in Unity 7 (Built-in Render Pipeline settings), still functional
                         case "shadowdistance": QualitySettings.shadowDistance = float.Parse(strVal); break;
+#pragma warning restore CS0618
                         default: throw new System.ArgumentException($"Unknown quality setting: {key}");
                     }
                     break;

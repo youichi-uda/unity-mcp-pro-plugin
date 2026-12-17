@@ -296,7 +296,9 @@ namespace UnityMcpPro
             }
 
             if (packables.Count > 0)
+#pragma warning disable CS0618 // SpriteAtlas V1 is obsolete in Unity 7, still functional
                 atlas.Add(packables.ToArray());
+#pragma warning restore CS0618
 
             // Ensure directory exists
             string dir = System.IO.Path.GetDirectoryName(path);
