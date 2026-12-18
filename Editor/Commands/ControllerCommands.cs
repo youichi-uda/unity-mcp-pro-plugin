@@ -653,7 +653,7 @@ public class {className} : MonoBehaviour
         private static string GeneratePlatformerControllerScript(string className, float moveSpeed, float jumpForce, float coyoteTime)
         {
             // The property must not share the class's name (CS0542).
-            string vel = className == "BodyVelocity" ? "BodyVelocity2D" : "BodyVelocity";
+            string vel = className.TrimStart('@') == "BodyVelocity" ? "BodyVelocity2D" : "BodyVelocity";
             return $@"using UnityEngine;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
