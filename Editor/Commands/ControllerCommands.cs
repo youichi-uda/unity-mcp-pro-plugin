@@ -652,6 +652,8 @@ public class {className} : MonoBehaviour
 
         private static string GeneratePlatformerControllerScript(string className, float moveSpeed, float jumpForce, float coyoteTime)
         {
+            // The property must not share the class's name (CS0542).
+            string vel = className == "BodyVelocity" ? "BodyVelocity2D" : "BodyVelocity";
             return $@"using UnityEngine;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
@@ -686,7 +688,7 @@ public class {className} : MonoBehaviour
     private bool _isJumping;
 
     // Rigidbody2D.velocity was renamed to linearVelocity in Unity 6.
-    private Vector2 Velocity
+    private Vector2 {vel}
     {{
 #if UNITY_6000_0_OR_NEWER
         get => _rb.linearVelocity;
@@ -759,23 +761,23 @@ public class {className} : MonoBehaviour
         // Execute jump if within buffer and coyote time
         if (_jumpBufferTimer > 0f && _coyoteTimer > 0f && !_isJumping)
         {{
-            Velocity = new Vector2(Velocity.x, jumpForce);
+            {vel} = new Vector2({vel}.x, jumpForce);
             _jumpBufferTimer = 0f;
             _coyoteTimer = 0f;
             _isJumping = true;
         }}
 
         // Variable jump height: cut velocity when releasing jump button
-        if (GetJumpUp() && Velocity.y > 0f && _isJumping)
+        if (GetJumpUp() && {vel}.y > 0f && _isJumping)
         {{
-            Velocity = new Vector2(Velocity.x, Velocity.y * jumpCutMultiplier);
+            {vel} = new Vector2({vel}.x, {vel}.y * jumpCutMultiplier);
         }}
     }}
 
     private void HandleMovement()
     {{
         float input = GetMoveInput();
-        Velocity = new Vector2(input * moveSpeed, Velocity.y);
+        {vel} = new Vector2(input * moveSpeed, {vel}.y);
 
         // Flip sprite direction
         if (input != 0f)
