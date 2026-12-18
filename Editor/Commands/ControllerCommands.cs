@@ -685,6 +685,18 @@ public class {className} : MonoBehaviour
     private bool _isGrounded;
     private bool _isJumping;
 
+    // Rigidbody2D.velocity was renamed to linearVelocity in Unity 6.
+    private Vector2 Velocity
+    {{
+#if UNITY_6000_0_OR_NEWER
+        get => _rb.linearVelocity;
+        set => _rb.linearVelocity = value;
+#else
+        get => _rb.velocity;
+        set => _rb.velocity = value;
+#endif
+    }}
+
     private void Awake()
     {{
         _rb = GetComponent<Rigidbody2D>();
@@ -747,23 +759,23 @@ public class {className} : MonoBehaviour
         // Execute jump if within buffer and coyote time
         if (_jumpBufferTimer > 0f && _coyoteTimer > 0f && !_isJumping)
         {{
-            _rb.linearVelocity = new Vector2(_rb.linearVelocity.x, jumpForce);
+            Velocity = new Vector2(Velocity.x, jumpForce);
             _jumpBufferTimer = 0f;
             _coyoteTimer = 0f;
             _isJumping = true;
         }}
 
         // Variable jump height: cut velocity when releasing jump button
-        if (GetJumpUp() && _rb.linearVelocity.y > 0f && _isJumping)
+        if (GetJumpUp() && Velocity.y > 0f && _isJumping)
         {{
-            _rb.linearVelocity = new Vector2(_rb.linearVelocity.x, _rb.linearVelocity.y * jumpCutMultiplier);
+            Velocity = new Vector2(Velocity.x, Velocity.y * jumpCutMultiplier);
         }}
     }}
 
     private void HandleMovement()
     {{
         float input = GetMoveInput();
-        _rb.linearVelocity = new Vector2(input * moveSpeed, _rb.linearVelocity.y);
+        Velocity = new Vector2(input * moveSpeed, Velocity.y);
 
         // Flip sprite direction
         if (input != 0f)

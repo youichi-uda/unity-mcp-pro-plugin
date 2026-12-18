@@ -3,10 +3,11 @@
 Unity MCP Pro editor plugin. The MCP server is distributed separately (itch.io).
 
 ## [1.5.2] - 2026-12-18
-Run live on Unity 6000.6.11f1 (URP 17.6) and on the Unity 7 beta 7000.0.0b2 (URP 17.7), Windows. The pre-6000.6 code path was run on 6000.6.11f1 by forcing that branch, not on an older editor.
+Run live on Unity 2022.3.62f3 (Built-in), 6000.3.31f1 (URP 17.3), 6000.6.11f1 (URP 17.6) and the Unity 7 beta 7000.0.0b2 (URP 17.7), Windows.
 
 ### Fixed
 - **Unity 2021.3 to 6000.5: many tools failed with "The requested operation caused a stack overflow".** `AssemblyCompat.GetAssemblies` called itself on those versions. `execute_editor_script` and `execute_game_script` always failed; `add_component` and `find_gameobjects` failed for your own script types; the Shader Graph, volume / post-processing, Cinemachine, Addressables, Localization, Splines, Animation Rigging, Visual Scripting, ECS / Netcode / XR info tools and others were affected too. Regression in 1.5.0, also in 1.5.1. Unity 6000.6 was not affected.
+- Unity 2021.3 to 2022.3: the script that `create_platformer_controller` writes did not compile (`Rigidbody2D.linearVelocity` only exists from Unity 6), and that compile error stopped the whole project from compiling. The script now uses `velocity` before Unity 6.
 - Unity 7 beta: the editor asked for consent to update the plugin's scripts (`GameObjectUtility.AreStaticEditorFlagsSet` is obsolete there).
 - Unity 7 beta: `get_rig_info` failed when Animation Rigging is not installed. Rigging types are now matched by full name, because Unity 7 has its own `Unity.Animations.RigBuilder`.
 - Unity 7 beta: no compile warnings from the plugin (obsolete Built-in Render Pipeline quality settings, Sprite Atlas V1, and the UAL0010 / UAL0013 static-field analyzers).
