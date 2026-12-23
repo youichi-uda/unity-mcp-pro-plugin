@@ -139,9 +139,6 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(path))
                 throw new ArgumentException("path is required");
 
-            if (string.IsNullOrEmpty(address))
-                address = path;
-
             var settings = GetSettings();
 
             // Get GUID
@@ -149,7 +146,23 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(guid))
                 throw new ArgumentException($"Asset not found at path: {path}");
 
-            // Find or use default group
+            // An asset that is already registered keeps what the call leaves out; the path and the
+            // default group are only for a new registration.
+            var addressProp = _entryType.GetProperty("address", BindingFlags.Public | BindingFlags.Instance);
+            var parentGroupProp = _entryType.GetProperty("parentGroup", BindingFlags.Public | BindingFlags.Instance);
+            var groupNameProp = _groupType.GetProperty("Name", BindingFlags.Public | BindingFlags.Instance);
+            var findEntryMethod = _settingsType.GetMethod("FindAssetEntry", new[] { typeof(string) });
+            if (addressProp == null || parentGroupProp == null || groupNameProp == null || findEntryMethod == null)
+                throw new InvalidOperationException("This version of Addressables is not supported: its settings API was not found");
+
+            object existing = findEntryMethod.Invoke(settings, new object[] { guid });
+            string previousAddress = existing != null ? addressProp.GetValue(existing) as string : null;
+            object previousGroup = existing != null ? parentGroupProp.GetValue(existing) : null;
+            string previousGroupName = previousGroup != null ? groupNameProp.GetValue(previousGroup)?.ToString() : null;
+
+            if (string.IsNullOrEmpty(address))
+                address = string.IsNullOrEmpty(previousAddress) ? path : previousAddress;
+
             object targetGroup = null;
             if (!string.IsNullOrEmpty(groupName))
             {
@@ -170,6 +183,10 @@ namespace UnityMcpPro
                 }
                 if (targetGroup == null)
                     throw new ArgumentException($"Addressable group '{groupName}' not found");
+            }
+            else if (previousGroup != null)
+            {
+                targetGroup = previousGroup;
             }
             else
             {
@@ -194,8 +211,7 @@ namespace UnityMcpPro
                 throw new InvalidOperationException("Failed to create addressable entry");
 
             // Set address
-            var addressProp = _entryType.GetProperty("address", BindingFlags.Public | BindingFlags.Instance);
-            addressProp?.SetValue(entry, address);
+            addressProp.SetValue(entry, address);
 
             // Set labels
             if (labels != null && labels.Length > 0)
@@ -214,15 +230,19 @@ namespace UnityMcpPro
             EditorUtility.SetDirty(settings as UnityEngine.Object);
             AssetDatabase.SaveAssets();
 
-            return new Dictionary<string, object>
+            string newGroupName = groupNameProp.GetValue(parentGroupProp.GetValue(entry))?.ToString();
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "path", path },
-                { "address", address },
-                { "group", groupName ?? "Default" },
+                { "address", addressProp.GetValue(entry) },
+                { "group", newGroupName },
                 { "labels", labels ?? new string[0] },
                 { "message", $"Asset '{path}' marked as Addressable with address '{address}'" }
             };
+            if (existing != null && previousAddress != address) result["previous_address"] = previousAddress;
+            if (existing != null && previousGroupName != newGroupName) result["previous_group"] = previousGroupName;
+            return result;
         }
 
         private static object BuildAddressables(Dictionary<string, object> p)
