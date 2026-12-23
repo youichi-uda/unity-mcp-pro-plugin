@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 
@@ -10,6 +11,10 @@ namespace UnityMcpPro
         private static List<string> _undoHistory = new List<string>();
         private static bool _listenerRegistered = false;
         private const int MaxHistorySize = 50;
+
+        // Counts undo and redo callbacks, and keeps the name of the last one where Unity gives it.
+        private static int _callbacks;
+        private static string _lastName;
 
         public static void Register(CommandRouter router)
         {
@@ -37,11 +42,14 @@ namespace UnityMcpPro
 #if UNITY_2022_2_OR_NEWER
         private static void OnUndoRedoPerformed(in UndoRedoInfo info)
         {
+            _callbacks++;
+            _lastName = info.undoName;
             AddHistory(info.isRedo ? "Redo" : "Undo", info.undoName);
         }
 #else
         private static void OnUndoRedoPerformed()
         {
+            _callbacks++;
             AddHistory("Undo/Redo", Undo.GetCurrentGroupName());
         }
 #endif
@@ -88,51 +96,52 @@ namespace UnityMcpPro
             };
         }
 
-        private static object PerformUndo(Dictionary<string, object> p)
+        private static object PerformUndo(Dictionary<string, object> p) => Step(p, false);
+
+        private static object PerformRedo(Dictionary<string, object> p) => Step(p, true);
+
+        private static object Step(Dictionary<string, object> p, bool redo)
         {
-            int count = GetIntParam(p, "count", 1);
-            if (count < 1) count = 1;
-            if (count > 100) count = 100;
+            int count = Mathf.Clamp(GetIntParam(p, "count", 1), 1, 100);
 
             var performed = new List<string>();
-            for (int i = 0; i < count; i++)
+            while (performed.Count < count && HasRecords(redo))
             {
-                string beforeGroup = Undo.GetCurrentGroupName();
-                Undo.PerformUndo();
-                string afterGroup = Undo.GetCurrentGroupName();
-                performed.Add(beforeGroup ?? "(unknown)");
+                int before = _callbacks;
+                _lastName = redo ? null : Undo.GetCurrentGroupName();
+                if (redo) Undo.PerformRedo();
+                else Undo.PerformUndo();
+                if (_callbacks == before) break; // Unity had nothing to do
+
+                string name = _lastName ?? Undo.GetCurrentGroupName();
+                performed.Add(string.IsNullOrEmpty(name) ? "(unknown)" : name);
             }
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
-                { "operations_performed", count },
-                { "undone", performed.ToArray() },
+                { "operations_performed", performed.Count },
+                { redo ? "redone" : "undone", performed.ToArray() },
                 { "current_group", Undo.GetCurrentGroupName() ?? "" }
             };
+            if (performed.Count < count)
+                result["warning"] = $"Only {performed.Count} of {count}: there is nothing left to {(redo ? "redo" : "undo")}.";
+            return result;
         }
 
-        private static object PerformRedo(Dictionary<string, object> p)
+        /// <summary>
+        /// Unity has no public way to ask whether anything can be undone. When the internal
+        /// list is not there either, answer yes and let the callback count decide.
+        /// </summary>
+        private static bool HasRecords(bool redo)
         {
-            int count = GetIntParam(p, "count", 1);
-            if (count < 1) count = 1;
-            if (count > 100) count = 100;
-
-            var performed = new List<string>();
-            for (int i = 0; i < count; i++)
-            {
-                Undo.PerformRedo();
-                string group = Undo.GetCurrentGroupName();
-                performed.Add(group ?? "(unknown)");
-            }
-
-            return new Dictionary<string, object>
-            {
-                { "success", true },
-                { "operations_performed", count },
-                { "redone", performed.ToArray() },
-                { "current_group", Undo.GetCurrentGroupName() ?? "" }
-            };
+            var getRecords = typeof(Undo).GetMethod("GetRecords", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public,
+                null, new[] { typeof(List<string>), typeof(List<string>) }, null);
+            if (getRecords == null) return true;
+            var undoNames = new List<string>();
+            var redoNames = new List<string>();
+            getRecords.Invoke(null, new object[] { undoNames, redoNames });
+            return (redo ? redoNames : undoNames).Count > 0;
         }
     }
 }

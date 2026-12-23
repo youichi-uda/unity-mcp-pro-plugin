@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
 using UnityEngine;
 
 namespace UnityMcpPro
@@ -8,6 +10,9 @@ namespace UnityMcpPro
     {
         private readonly Dictionary<string, Func<Dictionary<string, object>, object>> _handlers
             = new Dictionary<string, Func<Dictionary<string, object>, object>>();
+
+        private static readonly string[] NoUndoStep =
+            { "get_", "list_", "find_", "search_", "read_", "perform_undo", "perform_redo" };
 
         public void Register(string method, Func<Dictionary<string, object>, object> handler)
         {
@@ -27,6 +32,11 @@ namespace UnityMcpPro
                     sendResponse(responseJson);
                     return;
                 }
+
+                // Unity only starts a new undo step on mouse clicks and the like, so a run of
+                // commands would otherwise be undone all at once.
+                if (!NoUndoStep.Any(prefix => request.method.StartsWith(prefix, StringComparison.Ordinal)))
+                    Undo.IncrementCurrentGroup();
 
                 var paramDict = request.@params ?? new Dictionary<string, object>();
                 var result = handler(paramDict);
