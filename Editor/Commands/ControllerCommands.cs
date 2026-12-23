@@ -64,14 +64,17 @@ namespace UnityMcpPro
 
             var go = FindGameObject(targetPath);
 
+            // Generate the script first, so nothing changes when it can't be written
+            string className = Path.GetFileNameWithoutExtension(scriptPath);
+            string scriptContent = GenerateCharacterMovementScript(className, speed, jumpHeight, gravity);
+            RefuseOverwrite(p, scriptPath, scriptContent,
+                "To reuse the script on another object, use attach_script and update_component.");
+
             // Add CharacterController if not present
             var cc = go.GetComponent<CharacterController>();
             if (cc == null)
                 cc = Undo.AddComponent<CharacterController>(go);
 
-            // Generate the movement script
-            string className = Path.GetFileNameWithoutExtension(scriptPath);
-            string scriptContent = GenerateCharacterMovementScript(className, speed, jumpHeight, gravity);
             WriteScriptFile(scriptPath, scriptContent);
 
             return new Dictionary<string, object>
@@ -185,6 +188,12 @@ public class {className} : MonoBehaviour
 
             var go = FindGameObject(targetPath);
 
+            // Generate the script first, so nothing changes when it can't be written
+            string className = Path.GetFileNameWithoutExtension(scriptPath);
+            string scriptContent = GenerateFPSControllerScript(className, moveSpeed, lookSensitivity, sprintMultiplier);
+            RefuseOverwrite(p, scriptPath, scriptContent,
+                "To reuse the script on another object, use attach_script and update_component.");
+
             // Add CharacterController if not present
             var cc = go.GetComponent<CharacterController>();
             if (cc == null)
@@ -208,9 +217,6 @@ public class {className} : MonoBehaviour
                 cameraInfo = $"Using existing camera: {cam.gameObject.name}";
             }
 
-            // Generate the FPS controller script
-            string className = Path.GetFileNameWithoutExtension(scriptPath);
-            string scriptContent = GenerateFPSControllerScript(className, moveSpeed, lookSensitivity, sprintMultiplier);
             WriteScriptFile(scriptPath, scriptContent);
 
             return new Dictionary<string, object>
@@ -397,14 +403,17 @@ public class {className} : MonoBehaviour
 
             var go = FindGameObject(targetPath);
 
+            // Generate the script first, so nothing changes when it can't be written
+            string className = Path.GetFileNameWithoutExtension(scriptPath);
+            string scriptContent = GenerateTPSControllerScript(className, moveSpeed, rotationSpeed, cameraDistance);
+            RefuseOverwrite(p, scriptPath, scriptContent,
+                "To reuse the script on another object, use attach_script and update_component.");
+
             // Add CharacterController if not present
             var cc = go.GetComponent<CharacterController>();
             if (cc == null)
                 cc = Undo.AddComponent<CharacterController>(go);
 
-            // Generate the TPS controller script
-            string className = Path.GetFileNameWithoutExtension(scriptPath);
-            string scriptContent = GenerateTPSControllerScript(className, moveSpeed, rotationSpeed, cameraDistance);
             WriteScriptFile(scriptPath, scriptContent);
 
             return new Dictionary<string, object>
@@ -607,6 +616,12 @@ public class {className} : MonoBehaviour
                 throw new ArgumentException("target is required");
 
             var go = FindGameObject(targetPath);
+
+            // Generate the script first, so nothing changes when it can't be written
+            string className = Path.GetFileNameWithoutExtension(scriptPath);
+            string scriptContent = GeneratePlatformerControllerScript(className, moveSpeed, jumpForce, coyoteTime);
+            RefuseOverwrite(p, scriptPath, scriptContent,
+                "To reuse the script on another object, use attach_script and update_component.");
             if (go.GetComponent<Rigidbody>() != null || go.GetComponent<Collider>() != null || go.GetComponent<CharacterController>() != null)
                 throw new InvalidOperationException(
                     $"'{go.name}' has 3D physics components (Rigidbody/Collider/CharacterController); the platformer controller " +
@@ -626,9 +641,6 @@ public class {className} : MonoBehaviour
             if (collider == null)
                 Undo.AddComponent<BoxCollider2D>(go);
 
-            // Generate the platformer controller script
-            string className = Path.GetFileNameWithoutExtension(scriptPath);
-            string scriptContent = GeneratePlatformerControllerScript(className, moveSpeed, jumpForce, coyoteTime);
             WriteScriptFile(scriptPath, scriptContent);
 
             return new Dictionary<string, object>

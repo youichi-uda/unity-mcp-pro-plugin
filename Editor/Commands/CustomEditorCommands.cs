@@ -232,6 +232,7 @@ namespace UnityMcpPro
             sb.AppendLine("    }");
             sb.AppendLine("}");
 
+            RefuseOverwrite(p, scriptPath, sb.ToString());
             string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))
@@ -406,6 +407,7 @@ namespace UnityMcpPro
             sb.AppendLine("    }");
             sb.AppendLine("}");
 
+            RefuseOverwrite(p, scriptPath, sb.ToString());
             string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))
@@ -594,6 +596,7 @@ namespace UnityMcpPro
 
             sb.AppendLine("}");
 
+            RefuseOverwrite(p, scriptPath, sb.ToString());
             string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))
@@ -695,6 +698,7 @@ namespace UnityMcpPro
 
             sb.AppendLine("}");
 
+            RefuseOverwrite(p, scriptPath, sb.ToString());
             string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))

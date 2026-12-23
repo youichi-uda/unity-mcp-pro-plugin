@@ -252,6 +252,7 @@ namespace UnityMcpPro
                         break;
                 }
             }
+            RefuseOverwrite(p, path, content);
 
             var dir = System.IO.Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir))

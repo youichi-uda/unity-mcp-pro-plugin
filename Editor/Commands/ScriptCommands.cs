@@ -101,17 +101,18 @@ namespace UnityMcpPro
 
             string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), path);
 
-            // Create directory if needed
-            string dir = Path.GetDirectoryName(fullPath);
-            if (!Directory.Exists(dir))
-                Directory.CreateDirectory(dir);
-
             // Generate template if no content provided
             if (string.IsNullOrEmpty(content))
             {
                 string className = Path.GetFileNameWithoutExtension(path);
                 content = GenerateTemplate(className, baseClass, ns);
             }
+            RefuseOverwrite(p, path, content, "Change it with edit_script, or use another path.");
+
+            // Create directory if needed
+            string dir = Path.GetDirectoryName(fullPath);
+            if (!Directory.Exists(dir))
+                Directory.CreateDirectory(dir);
 
             File.WriteAllText(fullPath, content);
             AssetDatabase.Refresh();

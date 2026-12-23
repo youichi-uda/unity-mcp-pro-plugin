@@ -18,6 +18,27 @@ namespace UnityMcpPro
             router.Register("create_patrol_route", CreatePatrolRoute);
         }
 
+        /// <summary>
+        /// Writes a script that every route shares at one fixed path. A second route must not
+        /// replace a script the first one uses (or the user edited), so an existing file is
+        /// kept and the returned text says which of this call's values it does not have.
+        /// </summary>
+        private static string WriteSharedScript(Dictionary<string, object> p, string scriptPath, string content, string values)
+        {
+            string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
+            if (File.Exists(fullPath) && !GetBoolParam(p, "overwrite"))
+            {
+                if (File.ReadAllText(fullPath) == content) return null;
+                return $"{scriptPath} already exists and was kept, so it does not use the {values} of this call. " +
+                       "Set them on the component, or pass overwrite: true to replace the script.";
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(fullPath));
+            File.WriteAllText(fullPath, content);
+            AssetDatabase.Refresh();
+            return null;
+        }
+
         #region create_state_machine
 
         private static object CreateStateMachine(Dictionary<string, object> p)
@@ -40,6 +61,7 @@ namespace UnityMcpPro
                 initialState = states[0];
 
             string content = GenerateStateMachineScript(states, initialState);
+            RefuseOverwrite(p, scriptPath, content);
             string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
@@ -273,16 +295,9 @@ namespace UnityMcpPro
             // Generate and write the WaypointPath script
             string scriptPath = "Assets/Scripts/AI/WaypointPath.cs";
             string content = GenerateWaypointPathScript(loop, color);
-            string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
+            string kept = WriteSharedScript(p, scriptPath, content, "loop and color");
 
-            string dir = Path.GetDirectoryName(fullPath);
-            if (!Directory.Exists(dir))
-                Directory.CreateDirectory(dir);
-
-            File.WriteAllText(fullPath, content);
-            AssetDatabase.Refresh();
-
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "message", $"Waypoint path '{name}' created with {waypointStrs.Length} waypoints" },
@@ -291,6 +306,8 @@ namespace UnityMcpPro
                 { "waypoints", positions },
                 { "loop", loop }
             };
+            if (kept != null) result["warning"] = kept;
+            return result;
         }
 
         private static string GenerateWaypointPathScript(bool loop, string color)
@@ -450,6 +467,15 @@ namespace UnityMcpPro
 
             var go = FindGameObject(targetPath);
 
+            if (!scriptPath.StartsWith("Assets/"))
+                scriptPath = "Assets/" + scriptPath;
+            if (!scriptPath.EndsWith(".cs"))
+                scriptPath += ".cs";
+
+            string content = GenerateAIAgentScript(detectionRange, fieldOfView, agentSpeed);
+            RefuseOverwrite(p, scriptPath, content,
+                "To reuse the script on another object, use attach_script and update_component.");
+
             // Add NavMeshAgent if not present
             var agent = go.GetComponent<NavMeshAgent>();
             if (agent == null)
@@ -459,13 +485,7 @@ namespace UnityMcpPro
 
             agent.speed = agentSpeed;
 
-            // Generate and write the AIAgent script
-            if (!scriptPath.StartsWith("Assets/"))
-                scriptPath = "Assets/" + scriptPath;
-            if (!scriptPath.EndsWith(".cs"))
-                scriptPath += ".cs";
-
-            string content = GenerateAIAgentScript(detectionRange, fieldOfView, agentSpeed);
+            // Write the AIAgent script
             string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
@@ -824,16 +844,9 @@ namespace UnityMcpPro
             // Generate and write the PatrolBehavior script
             string scriptPath = "Assets/Scripts/AI/PatrolBehavior.cs";
             string content = GeneratePatrolBehaviorScript(waitTime);
-            string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
+            string kept = WriteSharedScript(p, scriptPath, content, "wait_time");
 
-            string dir = Path.GetDirectoryName(fullPath);
-            if (!Directory.Exists(dir))
-                Directory.CreateDirectory(dir);
-
-            File.WriteAllText(fullPath, content);
-            AssetDatabase.Refresh();
-
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "message", $"Patrol route created for '{go.name}' with {waypointList.Count} waypoints" },
@@ -842,6 +855,8 @@ namespace UnityMcpPro
                 { "waypoints", waypointList },
                 { "wait_time", waitTime }
             };
+            if (kept != null) result["warning"] = kept;
+            return result;
         }
 
         private static string GeneratePatrolBehaviorScript(float waitTime)

@@ -42,6 +42,8 @@ namespace UnityMcpPro
                 scriptPath += ".cs";
 
             string content = GenerateHealthSystemScript(maxHealth, hasShield, regeneration, regenRate);
+            RefuseOverwrite(p, scriptPath, content,
+                "To reuse the script on another object, use attach_script and update_component.");
             string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
@@ -324,6 +326,11 @@ namespace UnityMcpPro
 
             // Generate the combined script
             string content = GenerateInventorySystemScript(maxSlots, stackable);
+            string itemDataPath = Path.Combine(Path.GetDirectoryName(scriptPath), "ItemData.cs");
+            string itemDataContent = GenerateItemDataScript(stackable);
+            RefuseOverwrite(p, scriptPath, content);
+            RefuseOverwrite(p, itemDataPath, itemDataContent,
+                "The inventory script needs its own ItemData class next to it.");
             string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
@@ -333,8 +340,6 @@ namespace UnityMcpPro
             File.WriteAllText(fullPath, content);
 
             // Also generate the ItemData ScriptableObject
-            string itemDataPath = Path.Combine(Path.GetDirectoryName(scriptPath), "ItemData.cs");
-            string itemDataContent = GenerateItemDataScript(stackable);
             string itemDataFullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), itemDataPath);
             File.WriteAllText(itemDataFullPath, itemDataContent);
 
@@ -706,6 +711,8 @@ namespace UnityMcpPro
                 scriptPath += ".cs";
 
             string content = GenerateSpawnSystemScript(poolSize, spawnRate, spawnArea);
+            RefuseOverwrite(p, scriptPath, content,
+                "To reuse the script on another object, use attach_script and update_component.");
             string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
@@ -1055,6 +1062,13 @@ namespace UnityMcpPro
             if (!scriptPath.EndsWith(".cs"))
                 scriptPath += ".cs";
 
+            string nodeScriptPath = Path.Combine(Path.GetDirectoryName(scriptPath), "DialogueNode.cs");
+            string nodeContent = GenerateDialogueNodeScript();
+            string systemContent = GenerateDialogueSystemScript();
+            RefuseOverwrite(p, scriptPath, systemContent);
+            RefuseOverwrite(p, nodeScriptPath, nodeContent,
+                "The dialogue script needs its own DialogueNode class next to it.");
+
             string dir = Path.GetDirectoryName(
                 Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath)
             );
@@ -1062,13 +1076,10 @@ namespace UnityMcpPro
                 Directory.CreateDirectory(dir);
 
             // Generate DialogueNode ScriptableObject
-            string nodeScriptPath = Path.Combine(Path.GetDirectoryName(scriptPath), "DialogueNode.cs");
-            string nodeContent = GenerateDialogueNodeScript();
             string nodeFullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), nodeScriptPath);
             File.WriteAllText(nodeFullPath, nodeContent);
 
             // Generate DialogueSystem MonoBehaviour
-            string systemContent = GenerateDialogueSystemScript();
             string systemFullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
             File.WriteAllText(systemFullPath, systemContent);
 
@@ -1372,6 +1383,8 @@ namespace UnityMcpPro
                 scriptPath += ".cs";
 
             string content = GenerateInteractionSystemScript(interactionRange, interactionKey, useNewInputSystem);
+            RefuseOverwrite(p, scriptPath, content,
+                "To reuse the script on another object, use attach_script and update_component.");
             string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);

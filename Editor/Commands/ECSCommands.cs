@@ -77,7 +77,7 @@ namespace UnityMcpPro
 
             sb.AppendLine("}");
 
-            WriteScriptFile(scriptPath, sb.ToString());
+            WriteScriptFile(p, scriptPath, sb.ToString());
 
             return new Dictionary<string, object>
             {
@@ -258,7 +258,7 @@ namespace UnityMcpPro
                 sb.AppendLine("}");
             }
 
-            WriteScriptFile(scriptPath, sb.ToString());
+            WriteScriptFile(p, scriptPath, sb.ToString());
 
             return new Dictionary<string, object>
             {
@@ -350,7 +350,7 @@ namespace UnityMcpPro
             sb.AppendLine("    }");
             sb.AppendLine("}");
 
-            WriteScriptFile(scriptPath, sb.ToString());
+            WriteScriptFile(p, scriptPath, sb.ToString());
 
             return new Dictionary<string, object>
             {
@@ -448,11 +448,12 @@ namespace UnityMcpPro
                    type == "quaternion" || type == "float4x4" || type == "float3x3";
         }
 
-        private static void WriteScriptFile(string scriptPath, string content)
+        private static void WriteScriptFile(Dictionary<string, object> p, string scriptPath, string content)
         {
             if (!scriptPath.StartsWith("Assets/"))
                 scriptPath = "Assets/" + scriptPath;
 
+            RefuseOverwrite(p, scriptPath, content);
             string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))

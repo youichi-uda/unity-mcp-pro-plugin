@@ -345,6 +345,7 @@ namespace UnityMcpPro
             sb.AppendLine("}");
 
             // Write file
+            RefuseOverwrite(p, scriptPath, sb.ToString());
             string fullPath = Path.Combine(Application.dataPath, "..", scriptPath);
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
