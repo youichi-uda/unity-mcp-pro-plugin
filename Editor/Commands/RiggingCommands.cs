@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using UnityEditor;
 using UnityEngine;
@@ -11,7 +12,6 @@ namespace UnityMcpPro
         private const string RigBuilderTypeName = "UnityEngine.Animations.Rigging.RigBuilder, Unity.Animation.Rigging";
         private const string RigTypeName = "UnityEngine.Animations.Rigging.Rig, Unity.Animation.Rigging";
         private const string RigLayerTypeName = "UnityEngine.Animations.Rigging.RigLayer, Unity.Animation.Rigging";
-        private const string WeightedTransformTypeName = "UnityEngine.Animations.Rigging.WeightedTransform, Unity.Animation.Rigging";
 
         public static void Register(CommandRouter router)
         {
@@ -151,113 +151,122 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(constraintTargetPath))
                 throw new ArgumentException("constraint_target is required");
 
+            // Find everything first, so a wrong name leaves nothing half-made behind.
             var root = FindGameObject(targetPath);
-            EnsureRigBuilder(root);
-            var rigTransform = EnsureRigLayer(root);
-
-            // Get the constraint type
             var constraintType = GetConstraintType(constraintTypeName);
             if (constraintType == null)
-                throw new ArgumentException($"Constraint type '{constraintTypeName}' not found. Available: TwoBoneIK, MultiAim, MultiPosition, MultiRotation, ChainIK, DampedTransform, OverrideTransform");
-
-            // Create constraint GameObject under the rig
+                throw new ArgumentException($"Constraint type '{constraintTypeName}' not found. Is com.unity.animation.rigging installed? Available: TwoBoneIK, MultiAim, MultiPosition, MultiRotation, ChainIK, DampedTransform, OverrideTransform");
             var constraintBone = FindGameObject(constraintTargetPath);
-            var constraintGo = new GameObject($"{constraintBone.name}_{constraintTypeName}");
-            Undo.RegisterCreatedObjectUndo(constraintGo, "Add Rig Constraint");
-            constraintGo.transform.SetParent(rigTransform, false);
+            var source = FindOptional(sourcePath);
+            var references = GetConstraintReferences(constraintTypeName, constraintBone.transform,
+                FindOptional(GetStringParam(p, "root_bone")), FindOptional(GetStringParam(p, "mid_bone")), source, FindOptional(hintPath));
 
-            var constraint = Undo.AddComponent(constraintGo, constraintType);
+            EnsureRigBuilder(root);
+            var rigTransform = EnsureRigLayer(root);
+            var constraint = AddConstraint(rigTransform, $"{constraintBone.name}_{constraintTypeName}", constraintType, references, source);
 
-            // Try to set constrained object via data property
-            try
-            {
-                var dataProp = constraintType.GetProperty("data");
-                if (dataProp != null)
-                {
-                    var data = dataProp.GetValue(constraint);
-                    var dataType = data.GetType();
-
-                    // Set constrained object / tip
-                    SetTransformField(dataType, data, "constrainedObject", constraintBone.transform);
-                    SetTransformField(dataType, data, "tip", constraintBone.transform);
-
-                    // Set source if provided
-                    if (!string.IsNullOrEmpty(sourcePath))
-                    {
-                        var sourceGo = FindGameObject(sourcePath);
-                        SetTransformField(dataType, data, "target", sourceGo.transform);
-                        SetTransformField(dataType, data, "sourceObject", sourceGo.transform);
-
-                        // For weighted source objects list
-                        TryAddSourceObject(dataType, data, sourceGo.transform);
-                    }
-
-                    // Set hint if provided
-                    if (!string.IsNullOrEmpty(hintPath))
-                    {
-                        var hintGo = FindGameObject(hintPath);
-                        SetTransformField(dataType, data, "hint", hintGo.transform);
-                    }
-
-                    dataProp.SetValue(constraint, data);
-                }
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"Could not fully configure constraint: {ex.Message}");
-            }
-
-            EditorUtility.SetDirty(constraintGo);
-
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "constraint_type", constraintTypeName },
-                { "constraint_object", constraintGo.name },
+                { "constraint_object", constraint.name },
                 { "rig", rigTransform.name },
-                { "target_bone", constraintBone.name }
+                { "target_bone", constraintBone.name },
+                { "references", references.ToDictionary(r => r.Key, r => (object)r.Value.name) }
             };
+            if (source == null)
+                result["warning"] = "No source was given, so the constraint has nothing to follow and does nothing yet.";
+            return result;
         }
 
-        private static void SetTransformField(Type dataType, object data, string fieldName, Transform value)
+        private static Transform FindOptional(string path)
+            => string.IsNullOrEmpty(path) ? null : FindGameObject(path).transform;
+
+        /// <summary>
+        /// The references of a constraint by their names in the scene file, without the source
+        /// list of the Multi* constraints.
+        /// </summary>
+        private static Dictionary<string, Transform> GetConstraintReferences(string type, Transform bone,
+            Transform rootBone, Transform midBone, Transform source, Transform hint)
         {
-            var field = dataType.GetField(fieldName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            if (field != null && field.FieldType == typeof(Transform))
+            var references = new Dictionary<string, Transform>();
+            switch (type)
             {
-                field.SetValue(data, value);
-                return;
+                case "TwoBoneIK":
+                    midBone = midBone != null ? midBone : bone.parent;
+                    rootBone = rootBone != null ? rootBone : midBone != null ? midBone.parent : null;
+                    if (midBone == null || rootBone == null)
+                        throw new ArgumentException("TwoBoneIK needs two bones above constraint_target (the end bone), or mid_bone and root_bone");
+                    references["m_Root"] = rootBone;
+                    references["m_Mid"] = midBone;
+                    references["m_Tip"] = bone;
+                    break;
+                case "ChainIK":
+                    if (rootBone == null || rootBone == bone || !bone.IsChildOf(rootBone))
+                        throw new ArgumentException("ChainIK needs root_bone: the first bone of the chain, above constraint_target");
+                    references["m_Root"] = rootBone;
+                    references["m_Tip"] = bone;
+                    break;
+                default:
+                    references["m_ConstrainedObject"] = bone;
+                    break;
             }
-            var prop = dataType.GetProperty(fieldName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            if (prop != null && prop.CanWrite && prop.PropertyType == typeof(Transform))
+            if (source != null)
             {
-                prop.SetValue(data, value);
+                string name = type == "TwoBoneIK" || type == "ChainIK" ? "m_Target"
+                    : type == "DampedTransform" ? "m_Source"
+                    : type == "OverrideTransform" ? "m_OverrideSource" : null;
+                if (name != null) references[name] = source;
             }
+            if (hint != null)
+            {
+                if (type != "TwoBoneIK") throw new ArgumentException($"{type} has no hint");
+                references["m_Hint"] = hint;
+            }
+            return references;
         }
 
-        private static void TryAddSourceObject(Type dataType, object data, Transform source)
+        /// <summary>
+        /// Adds the constraint and fills it through its serialized data. (Its `data` property
+        /// returns a reference that reflection can't write.) All or nothing.
+        /// </summary>
+        private static Component AddConstraint(Transform rig, string name, Type type, Dictionary<string, Transform> references, Transform listSource)
         {
-            // Try to find sourceObjects property for weighted constraints
-            var sourceObjectsProp = dataType.GetProperty("sourceObjects", BindingFlags.Instance | BindingFlags.Public);
-            if (sourceObjectsProp == null) return;
-
+            var go = new GameObject(name);
+            Undo.RegisterCreatedObjectUndo(go, "Add Rig Constraint");
+            go.transform.SetParent(rig, false);
             try
             {
-                var sourceObjects = sourceObjectsProp.GetValue(data);
-                var addMethod = sourceObjects.GetType().GetMethod("Add");
-                if (addMethod != null)
+                var constraint = Undo.AddComponent(go, type);
+                var so = new SerializedObject(constraint);
+                foreach (var reference in references)
+                    FindData(so, reference.Key).objectReferenceValue = reference.Value;
+
+                var list = so.FindProperty("m_Data.m_SourceObjects");
+                if (listSource != null && list != null)
                 {
-                    // Create WeightedTransform
-                    var ctor = GetRiggingType(WeightedTransformTypeName)?.GetConstructor(new[] { typeof(Transform), typeof(float) });
-                    if (ctor != null)
-                    {
-                        var wt = ctor.Invoke(new object[] { source, 1f });
-                        addMethod.Invoke(sourceObjects, new[] { wt });
-                        sourceObjectsProp.SetValue(data, sourceObjects);
-                    }
+                    FindData(so, "m_SourceObjects.m_Length").intValue = 1;
+                    FindData(so, "m_SourceObjects.m_Item0.transform").objectReferenceValue = listSource;
+                    FindData(so, "m_SourceObjects.m_Item0.weight").floatValue = 1f;
                 }
+                so.ApplyModifiedProperties();
+
+                so.Update();
+                foreach (var reference in references)
+                    if (FindData(so, reference.Key).objectReferenceValue != reference.Value)
+                        throw new InvalidOperationException($"{type.Name}.{reference.Key} did not take {reference.Value.name}");
+                return constraint;
             }
-            catch { /* Best effort */ }
+            catch
+            {
+                Undo.DestroyObjectImmediate(go);
+                throw;
+            }
         }
+
+        private static SerializedProperty FindData(SerializedObject so, string name)
+            => so.FindProperty("m_Data." + name)
+                ?? throw new InvalidOperationException($"This version of Animation Rigging is not supported: {so.targetObject.GetType().Name} has no {name}");
 
         private static object SetupIK(Dictionary<string, object> p)
         {
@@ -279,6 +288,12 @@ namespace UnityMcpPro
             var tipBone = FindGameObject(tipBonePath);
             var midBone = FindGameObject(midBonePath);
             var rootBone = FindGameObject(rootBonePath);
+            var twoBoneType = GetConstraintType("TwoBoneIK");
+            if (twoBoneType == null)
+                throw new InvalidOperationException("TwoBoneIKConstraint not found. Install 'com.unity.animation.rigging'.");
+            if (!tipBone.transform.IsChildOf(midBone.transform) || !midBone.transform.IsChildOf(rootBone.transform) ||
+                tipBone == midBone || midBone == rootBone)
+                throw new ArgumentException("The bones must be a chain: tip_bone below mid_bone below root_bone");
 
             EnsureRigBuilder(root);
             var rigTransform = EnsureRigLayer(root);
@@ -296,49 +311,15 @@ namespace UnityMcpPro
             ikHintGo.transform.position = midBone.transform.position +
                 (midBone.transform.position - (tipBone.transform.position + rootBone.transform.position) * 0.5f).normalized * 0.3f;
 
-            // Create constraint GO
-            var constraintGo = new GameObject($"{chain}_TwoBoneIK");
-            Undo.RegisterCreatedObjectUndo(constraintGo, "Create TwoBoneIK");
-            constraintGo.transform.SetParent(rigTransform, false);
-
-            var twoBoneType = GetConstraintType("TwoBoneIK");
-            if (twoBoneType == null)
-                throw new InvalidOperationException("TwoBoneIKConstraint not found. Install 'com.unity.animation.rigging'.");
-
-            var constraint = Undo.AddComponent(constraintGo, twoBoneType);
-
-            // Configure via data property
-            try
+            // The weights are 1 by default.
+            var constraintGo = AddConstraint(rigTransform, $"{chain}_TwoBoneIK", twoBoneType, new Dictionary<string, Transform>
             {
-                var dataProp = twoBoneType.GetProperty("data");
-                if (dataProp != null)
-                {
-                    var data = dataProp.GetValue(constraint);
-                    var dataType = data.GetType();
-
-                    SetTransformField(dataType, data, "root", rootBone.transform);
-                    SetTransformField(dataType, data, "mid", midBone.transform);
-                    SetTransformField(dataType, data, "tip", tipBone.transform);
-                    SetTransformField(dataType, data, "target", ikTargetGo.transform);
-                    SetTransformField(dataType, data, "hint", ikHintGo.transform);
-
-                    // Set targetPositionWeight and targetRotationWeight to 1
-                    var tpw = dataType.GetField("targetPositionWeight", BindingFlags.Instance | BindingFlags.Public);
-                    if (tpw != null) tpw.SetValue(data, 1f);
-                    var trw = dataType.GetField("targetRotationWeight", BindingFlags.Instance | BindingFlags.Public);
-                    if (trw != null) trw.SetValue(data, 1f);
-                    var hw = dataType.GetField("hintWeight", BindingFlags.Instance | BindingFlags.Public);
-                    if (hw != null) hw.SetValue(data, 1f);
-
-                    dataProp.SetValue(constraint, data);
-                }
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"Could not fully configure TwoBoneIK: {ex.Message}");
-            }
-
-            EditorUtility.SetDirty(constraintGo);
+                { "m_Root", rootBone.transform },
+                { "m_Mid", midBone.transform },
+                { "m_Tip", tipBone.transform },
+                { "m_Target", ikTargetGo.transform },
+                { "m_Hint", ikHintGo.transform }
+            }, null).gameObject;
 
             return new Dictionary<string, object>
             {
