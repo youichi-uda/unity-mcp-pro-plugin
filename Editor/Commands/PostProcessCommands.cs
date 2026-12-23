@@ -222,15 +222,13 @@ namespace UnityMcpPro
                 // Reading `profile` makes the copy when the game has not made one: a change to the
                 // asset would stay after Play Mode and show in every volume that uses it.
                 if (copy == null) copy = (ScriptableObject)Member.Get(volume, "profile");
-                if (AssetDatabase.Contains(copy) || GetEffects(copy).Cast<UnityEngine.Object>().Any(o => o != null && AssetDatabase.Contains(o)))
+                if (AssetDatabase.Contains(copy))
                 {
-                    // The game put an asset, or a copy that shares the asset's effects, there itself. Copy it the way Volume.profile does.
-                    var own = ScriptableObject.CreateInstance(copy.GetType());
-                    foreach (var effect in GetEffects(copy).Cast<UnityEngine.Object>())
-                        if (effect != null) GetEffects(own).Add(UnityEngine.Object.Instantiate(effect));
-                    Member.Set(volume, "profile", own);
-                    copy = own;
+                    // The game put an asset there itself.
+                    copy = UnityEngine.Object.Instantiate(copy);
+                    Member.Set(volume, "profile", copy);
                 }
+                OwnEffects(copy);
                 note = "The running game uses its own copy of the profile, so only that copy was changed. " + CommandRouter.PlayModeWarning;
                 return copy;
             }
@@ -240,6 +238,7 @@ namespace UnityMcpPro
                 // A Volume without a profile, or one that shows a copy that was never saved (1.5.2
                 // and older made those). The copy holds work, so it becomes the profile.
                 string before = shared == null ? null : AssetDatabase.GetAssetPath(shared);
+                if (copy != null && !AssetDatabase.Contains(copy)) OwnEffects(copy);
                 shared = copy != null && AssetDatabase.Contains(copy) ? copy
                     : SaveProfileFor(volume, copy != null ? copy : ScriptableObject.CreateInstance(GetVolumeProfileType()));
                 RecordUndo(volume, "Assign Volume Profile");
@@ -257,6 +256,20 @@ namespace UnityMcpPro
                 throw new InvalidOperationException(
                     $"The profile {path} is read-only. Make one with create_volume_profile and assign it to the Volume first.");
             return shared;
+        }
+
+        /// <summary>A profile copied with Instantiate still lists the effects of the asset; give it copies of them.</summary>
+        private static void OwnEffects(ScriptableObject profile)
+        {
+            var effects = GetEffects(profile);
+            for (int i = 0; i < effects.Count; i++)
+            {
+                var effect = effects[i] as UnityEngine.Object;
+                if (effect == null || !AssetDatabase.Contains(effect)) continue;
+                var own = UnityEngine.Object.Instantiate(effect);
+                own.name = effect.name;
+                effects[i] = own;
+            }
         }
 
         /// <summary>Where Unity's own "New" button on a Volume puts it: a folder next to the scene.</summary>

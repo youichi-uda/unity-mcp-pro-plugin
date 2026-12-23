@@ -527,9 +527,12 @@ namespace UnityMcpPro
             // The agent script uses these members; without them nothing would compile.
             RequireSharedComponent("WaypointPath");
             var waypointType = FindGlobalType("WaypointPath");
-            if (waypointType != null && (waypointType.GetProperty("Count")?.PropertyType != typeof(int) ||
-                    waypointType.GetMethod("GetNextWaypoint", Type.EmptyTypes)?.ReturnType != typeof(Vector3) ||
-                    waypointType.GetMethod("GetCurrentWaypoint", Type.EmptyTypes)?.ReturnType != typeof(Vector3)))
+            bool Has(string method, Type returns)
+            {
+                var found = waypointType.GetMethod(method, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance, null, Type.EmptyTypes, null);
+                return found != null && !found.IsGenericMethod && found.ReturnType == returns;
+            }
+            if (waypointType != null && (!Has("get_Count", typeof(int)) || !Has("GetNextWaypoint", typeof(Vector3)) || !Has("GetCurrentWaypoint", typeof(Vector3))))
                 throw new InvalidOperationException("The project has its own WaypointPath class, which the generated agent can't use " +
                     "(it needs Count, GetNextWaypoint() and GetCurrentWaypoint()); nothing was changed. Rename that class first.");
             // Not compiled as a class outside any namespace: the file may still wait for compilation, or hold another class.
@@ -537,8 +540,8 @@ namespace UnityMcpPro
             if (waypointType == null && File.Exists(waypointFile))
             {
                 string code = File.ReadAllText(waypointFile);
-                if (System.Text.RegularExpressions.Regex.IsMatch(code, @"\bnamespace\s") || !Declares(code, "WaypointPath") ||
-                    !code.Contains("int Count") || !code.Contains("Vector3 GetNextWaypoint()") || !code.Contains("Vector3 GetCurrentWaypoint()"))
+                if (System.Text.RegularExpressions.Regex.IsMatch(code, @"\bnamespace\s") || !code.Contains("public class WaypointPath : MonoBehaviour") ||
+                    !code.Contains("public int Count ") || !code.Contains("public Vector3 GetNextWaypoint()") || !code.Contains("public Vector3 GetCurrentWaypoint()"))
                     throw new InvalidOperationException("Assets/Scripts/AI/WaypointPath.cs is not the WaypointPath class that the generated agent uses; " +
                         "nothing was changed. Move or rename that file first.");
             }

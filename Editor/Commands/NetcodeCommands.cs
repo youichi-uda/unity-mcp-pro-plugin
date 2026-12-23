@@ -83,7 +83,11 @@ namespace UnityMcpPro
 
             // What is already set up keeps the settings that the call leaves out.
             if (hasPort && (transportAdded || p.ContainsKey("port")))
+            {
                 Member.Set(transportComp, "ConnectionData.Port", port);
+                if (Convert.ToInt64(Member.Get(transportComp, "ConnectionData.Port")) != port)
+                    throw new InvalidOperationException($"{transportType.Name} did not keep port {port}. Set it on the component.");
+            }
 
             // Right after AddComponent the config can still be missing.
             if (Member.Get(managerComp, "NetworkConfig") == null)

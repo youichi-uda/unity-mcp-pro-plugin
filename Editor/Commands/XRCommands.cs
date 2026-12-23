@@ -173,7 +173,7 @@ namespace UnityMcpPro
                 throw new InvalidOperationException($"Unity refused to add {interactorName} to '{go.name}' (see the console)");
 
             // A direct interactor touches things with a trigger collider.
-            if (interactorName == "XRDirectInteractor" && !go.GetComponents<Collider>().Any(c => c.isTrigger))
+            if (FindXRType("XRDirectInteractor")?.IsAssignableFrom(interactorType) == true && !go.GetComponents<Collider>().Any(c => c.isTrigger))
             {
                 var sphere = Undo.AddComponent<SphereCollider>(go);
                 sphere.isTrigger = true;
@@ -384,15 +384,15 @@ namespace UnityMcpPro
 
             // Find or create controller GO
             string controllerName = $"{hand} Controller";
-            Transform controllerTransform = null;
-            foreach (Transform child in cameraOffset)
-            {
-                if (child.name.Contains(hand))
-                {
-                    controllerTransform = child;
-                    break;
-                }
-            }
+            var socketType = FindXRType("XRSocketInteractor");
+            var ofHand = cameraOffset.Cast<Transform>()
+                .Where(c => c.name.Contains(hand) && (socketType == null || c.GetComponent(socketType) == null)).ToList();
+            var exact = ofHand.Where(c => c.name == controllerName).ToList();
+            if (exact.Count > 0) ofHand = exact;
+            if (ofHand.Count > 1)
+                throw new InvalidOperationException($"Several objects could be the {hand} controller: " +
+                    $"{string.Join(", ", ofHand.Select(c => GetGameObjectPath(c.gameObject)))}; nothing was changed. Name the right one '{controllerName}'.");
+            Transform controllerTransform = ofHand.FirstOrDefault();
 
             // Without controller_type a controller keeps the interactor it has, also one of the project's own.
             var interactorBase = FindXRType("XRBaseInteractor");

@@ -79,7 +79,7 @@ namespace UnityMcpPro
 
             RefuseTakenTypeNames(new[] { name }, scriptPath);
             WriteScriptFile(p, scriptPath, sb.ToString());
-            _writtenComponents[name] = Path.Combine(ProjectRoot, scriptPath.StartsWith("Assets/") ? scriptPath : "Assets/" + scriptPath);
+            _writtenComponents[name] = (Path.Combine(ProjectRoot, scriptPath.StartsWith("Assets/") ? scriptPath : "Assets/" + scriptPath), sb.ToString());
 
             return new Dictionary<string, object>
             {
@@ -387,13 +387,13 @@ namespace UnityMcpPro
         }
 
         /// <summary>Emptied when Unity loads the compiled scripts, which then have them.</summary>
-        private static readonly Dictionary<string, string> _writtenComponents = new Dictionary<string, string>();
+        private static readonly Dictionary<string, (string file, string code)> _writtenComponents = new Dictionary<string, (string, string)>();
 
         /// <summary>The full name of a component type, so that the script needs no using for it.</summary>
         private static string ResolveComponent(string name)
         {
             // Made by create_ecs_component a moment ago and not compiled yet.
-            if (_writtenComponents.TryGetValue(name, out string file) && File.Exists(file) && Declares(File.ReadAllText(file), name)) return name;
+            if (_writtenComponents.TryGetValue(name, out var written) && File.Exists(written.file) && File.ReadAllText(written.file) == written.code) return name;
 
             var interfaceType = Type.GetType("Unity.Entities.IComponentData, Unity.Entities");
             var named = new List<Type>();
