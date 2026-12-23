@@ -48,86 +48,67 @@ namespace UnityMcpPro
                 throw new InvalidOperationException(
                     "XR Interaction Toolkit not found. Install 'com.unity.xr.interaction.toolkit' via Package Manager.");
 
-            // Check if XR Origin already exists
-            var existingOrigins = FindObjectsByTypeCompat(xrOriginType);
-            GameObject xrOriginGo;
-            Component xrOriginComp;
-
-            if (existingOrigins.Length > 0)
+            var warnings = new List<string>();
+            // A new camera is the main camera, so look for the old one before making it.
+            var defaultCam = Camera.main;
+            var xrOriginComp = FindObjectsByTypeCompat(xrOriginType).FirstOrDefault() as Component;
+            bool created = xrOriginComp == null;
+            Transform offset;
+            if (created)
             {
-                xrOriginComp = existingOrigins[0] as Component;
-                xrOriginGo = xrOriginComp.gameObject;
-                RecordUndo(xrOriginGo, "Configure XR Origin");
-            }
-            else
-            {
-                xrOriginGo = new GameObject("XR Origin");
-                Undo.RegisterCreatedObjectUndo(xrOriginGo, "Create XR Origin");
-                xrOriginComp = Undo.AddComponent(xrOriginGo, xrOriginType);
+                var newGo = new GameObject("XR Origin");
+                Undo.RegisterCreatedObjectUndo(newGo, "Create XR Origin");
+                xrOriginComp = Undo.AddComponent(newGo, xrOriginType);
 
-                // Create Camera Offset
                 var cameraOffset = new GameObject("Camera Offset");
                 Undo.RegisterCreatedObjectUndo(cameraOffset, "Create Camera Offset");
-                cameraOffset.transform.SetParent(xrOriginGo.transform, false);
+                offset = cameraOffset.transform;
+                offset.SetParent(newGo.transform, false);
+                SetFirst(xrOriginComp, cameraOffset, "CameraFloorOffsetObject", "cameraFloorOffsetObject");
 
-                // Set CameraFloorOffsetObject
-                var offsetProp = xrOriginType.GetProperty("CameraFloorOffsetObject");
-                if (offsetProp != null && offsetProp.CanWrite)
-                    offsetProp.SetValue(xrOriginComp, cameraOffset);
-
-                // Create Main Camera under Camera Offset
                 var cameraGo = new GameObject("Main Camera");
                 Undo.RegisterCreatedObjectUndo(cameraGo, "Create XR Camera");
-                cameraGo.transform.SetParent(cameraOffset.transform, false);
+                cameraGo.transform.SetParent(offset, false);
                 cameraGo.tag = "MainCamera";
                 var camera = cameraGo.AddComponent<Camera>();
                 cameraGo.AddComponent<AudioListener>();
+                AddTracking(cameraGo, null, warnings);
+                if (xrOriginType.GetProperty("Camera") != null) Member.Set(xrOriginComp, "Camera", camera);
+                else SetFirst(xrOriginComp, cameraGo, "cameraGameObject");
 
-                // Add TrackedPoseDriver
-                var trackedPoseType = FindXRType("TrackedPoseDriver");
-                if (trackedPoseType != null)
-                    Undo.AddComponent(cameraGo, trackedPoseType);
-
-                // Set Camera property on XR Origin
-                var cameraProp = xrOriginType.GetProperty("Camera");
-                if (cameraProp != null && cameraProp.CanWrite)
-                    cameraProp.SetValue(xrOriginComp, camera);
-
-                // Remove default camera if exists
-                var defaultCam = Camera.main;
-                if (defaultCam != null && defaultCam.gameObject != cameraGo)
+                // Don't destroy the default camera; just disable it
+                if (defaultCam != null)
                 {
-                    // Don't destroy default camera; just disable it
+                    RecordUndo(defaultCam.gameObject, "Disable default camera");
                     defaultCam.gameObject.SetActive(false);
-                }
-
-                // Set tracking origin mode
-                try
-                {
-                    var requestedTrackingProp = xrOriginType.GetProperty("RequestedTrackingOriginMode") ??
-                                                xrOriginType.GetProperty("TrackingOriginMode");
-                    if (requestedTrackingProp != null && requestedTrackingProp.CanWrite)
-                    {
-                        var enumType = requestedTrackingProp.PropertyType;
-                        if (enumType.IsEnum)
-                        {
-                            var enumValue = Enum.Parse(enumType, trackingOrigin, true);
-                            requestedTrackingProp.SetValue(xrOriginComp, enumValue);
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Debug.LogWarning($"Could not set tracking origin: {ex.Message}");
-                }
-
-                // Add controllers
-                if (controllers)
-                {
-                    CreateController(cameraOffset.transform, "Left", xrOriginGo);
-                    CreateController(cameraOffset.transform, "Right", xrOriginGo);
+                    warnings.Add($"The camera '{defaultCam.name}' was turned off; the XR camera takes its place.");
                 }
             }
+            else
+            {
+                RecordUndo(xrOriginComp, "Configure XR Origin");
+                offset = FindCameraOffset(xrOriginComp.transform);
+            }
+            var xrOriginGo = xrOriginComp.gameObject;
+
+            // An origin that was already there keeps what the call leaves out.
+            string modeName = xrOriginType.GetProperty("RequestedTrackingOriginMode") != null
+                ? "RequestedTrackingOriginMode" : "requestedTrackingOriginMode";
+            if (created || p.ContainsKey("tracking_origin"))
+                Member.Set(xrOriginComp, modeName, Enum.Parse(Member.Get(xrOriginComp, modeName).GetType(), trackingOrigin, true));
+
+            var controllersAdded = new List<string>();
+            if (controllers && (created || p.ContainsKey("controllers")))
+                foreach (string hand in new[] { "Left", "Right" })
+                {
+                    if (offset.Cast<Transform>().Any(c => c.name.Contains(hand))) continue;
+                    CreateController(offset, hand, warnings);
+                    controllersAdded.Add(hand);
+                }
+
+            if (mode != "VR")
+                warnings.Add($"mode '{mode}' only names the goal: the rig is the same as for VR. For {mode}, add AR Foundation's ARSession and, on the camera, ARCameraManager and ARCameraBackground.");
+            warnings.Add("This tool does not turn on an XR provider. Do that in Project Settings > XR Plug-in Management, or no device will be used.");
 
             // Add XR Interaction Manager if not present
             var interactionManagerType = FindXRType("XRInteractionManager");
@@ -149,35 +130,122 @@ namespace UnityMcpPro
                 { "success", true },
                 { "xr_origin", xrOriginGo.name },
                 { "mode", mode },
-                { "tracking_origin", trackingOrigin },
-                { "controllers_added", controllers },
-                { "path", GetGameObjectPath(xrOriginGo) }
+                { "created", created },
+                { "tracking_origin", Member.Get(xrOriginComp, modeName).ToString() },
+                { "controllers_added", controllersAdded },
+                { "path", GetGameObjectPath(xrOriginGo) },
+                { "warnings", warnings }
             };
         }
 
-        private static void CreateController(Transform parent, string hand, GameObject xrOrigin)
+        private static void CreateController(Transform parent, string hand, List<string> warnings)
         {
             var controllerGo = new GameObject($"{hand} Controller");
             Undo.RegisterCreatedObjectUndo(controllerGo, $"Create {hand} Controller");
             controllerGo.transform.SetParent(parent, false);
-
-            // Add ActionBasedController or XRController
-            var actionControllerType = FindXRType("ActionBasedController");
-            var xrControllerType = actionControllerType ?? FindXRType("XRController");
-
-            if (xrControllerType != null)
-                Undo.AddComponent(controllerGo, xrControllerType);
-
-            // Add XRDirectInteractor
-            var directInteractorType = FindXRType("XRDirectInteractor");
-            if (directInteractorType != null)
-                Undo.AddComponent(controllerGo, directInteractorType);
-
-            // Add TrackedPoseDriver or set input action references
-            var trackedPoseType = FindXRType("TrackedPoseDriver");
-            if (trackedPoseType != null)
-                Undo.AddComponent(controllerGo, trackedPoseType);
+            SetUpController(controllerGo, hand, "XRDirectInteractor", warnings);
         }
+
+        /// <summary>Tracking, the grab and trigger buttons, and the interactor. Keeps components that are there.</summary>
+        private static void SetUpController(GameObject go, string hand, string interactorName, List<string> warnings)
+        {
+            var controllerType = FindXRType("ActionBasedController") ?? FindXRType("XRController");
+            if (controllerType != null && go.GetComponent(controllerType) == null)
+            {
+                var controller = Undo.AddComponent(go, controllerType);
+                bool bound = BindAction(controller, "selectAction", $"{hand} Select", $"<XRController>{{{hand}Hand}}/gripPressed", true)
+                    & BindAction(controller, "activateAction", $"{hand} Activate", $"<XRController>{{{hand}Hand}}/triggerPressed", true);
+                if (!bound)
+                    warnings.Add($"The grip and trigger of the {hand} controller are not assigned. Set its Select and Activate actions in the Inspector.");
+            }
+            else if (controllerType == null)
+                warnings.Add($"No controller component was found, so set the select and activate input on the {interactorName} of the {hand} controller.");
+
+            AddTracking(go, hand, warnings);
+
+            var interactorType = FindXRType(interactorName)
+                ?? throw new InvalidOperationException($"{interactorName} not found in this version of XR Interaction Toolkit");
+            if (go.GetComponent(interactorType) == null) Undo.AddComponent(go, interactorType);
+
+            // A direct interactor touches things with a trigger collider.
+            if (interactorName == "XRDirectInteractor" && !go.GetComponents<Collider>().Any(c => c.isTrigger))
+            {
+                var sphere = Undo.AddComponent<SphereCollider>(go);
+                sphere.isTrigger = true;
+                sphere.radius = 0.1f;
+            }
+        }
+
+        /// <summary>A TrackedPoseDriver that follows the head (hand null) or a hand.</summary>
+        private static void AddTracking(GameObject go, string hand, List<string> warnings)
+        {
+            // Two packages have a component with this name.
+            var types = AssemblyCompat.GetAssemblies();
+            var inputSystemDriver = types.Select(a => a.GetType("UnityEngine.InputSystem.XR.TrackedPoseDriver")).FirstOrDefault(x => x != null);
+            var legacyDriver = types.Select(a => a.GetType("UnityEngine.SpatialTracking.TrackedPoseDriver")).FirstOrDefault(x => x != null);
+            if ((inputSystemDriver != null && go.GetComponent(inputSystemDriver) != null) ||
+                (legacyDriver != null && go.GetComponent(legacyDriver) != null)) return;
+
+            bool bound = false;
+            if (inputSystemDriver != null)
+            {
+                string device = hand == null ? "<XRHMD>/centerEye" : $"<XRController>{{{hand}Hand}}/device";
+                var driver = Undo.AddComponent(go, inputSystemDriver);
+                bound = BindAction(driver, "positionInput", "Position", device + "Position", false)
+                    & BindAction(driver, "rotationInput", "Rotation", device + "Rotation", false);
+            }
+            else if (legacyDriver != null)
+            {
+                var driver = Undo.AddComponent(go, legacyDriver);
+                var set = legacyDriver.GetMethod("SetPoseSource");
+                var kinds = set?.GetParameters().Select(x => x.ParameterType).ToArray();
+                if (kinds != null && kinds.Length == 2)
+                    bound = (bool)set.Invoke(driver, new[]
+                    {
+                        Enum.Parse(kinds[0], hand == null ? "GenericXRDevice" : "GenericXRController"),
+                        Enum.Parse(kinds[1], hand == null ? "Center" : hand + "Pose")
+                    });
+            }
+            if (!bound)
+                warnings.Add($"'{go.name}' does not follow the device yet: assign the position and rotation input of its TrackedPoseDriver" +
+                    (inputSystemDriver == null && legacyDriver == null ? " (install com.unity.inputsystem first)." : "."));
+        }
+
+        /// <summary>Puts a new input action in an InputActionProperty. False when the component has no such input.</summary>
+        private static bool BindAction(Component component, string property, string actionName, string binding, bool button)
+        {
+            var target = component.GetType().GetProperty(property);
+            var actionType = AssemblyCompat.GetAssemblies().Select(a => a.GetType("UnityEngine.InputSystem.InputAction")).FirstOrDefault(x => x != null);
+            var create = target == null || actionType == null ? null : target.PropertyType.GetConstructor(new[] { actionType });
+            var kind = actionType?.Assembly.GetType("UnityEngine.InputSystem.InputActionType");
+            if (create == null || kind == null || !target.CanWrite) return false;
+
+            var constructor = actionType.GetConstructors().FirstOrDefault(c => c.GetParameters().Length >= 3 &&
+                c.GetParameters()[0].ParameterType == typeof(string) && c.GetParameters()[1].ParameterType == kind &&
+                c.GetParameters()[2].ParameterType == typeof(string));
+            if (constructor == null) return false;
+            var args = new object[constructor.GetParameters().Length];
+            args[0] = actionName;
+            args[1] = Enum.Parse(kind, button ? "Button" : "Value");
+            args[2] = binding;
+            target.SetValue(component, create.Invoke(new[] { constructor.Invoke(args) }));
+            EditorUtility.SetDirty(component);
+            return true;
+        }
+
+        private static void SetFirst(object target, object value, params string[] names)
+        {
+            foreach (string name in names)
+                if (target.GetType().GetProperty(name) != null || target.GetType().GetField(name) != null)
+                {
+                    Member.Set(target, name, value);
+                    return;
+                }
+            throw new MissingMemberException(target.GetType().Name, names[0]);
+        }
+
+        private static Transform FindCameraOffset(Transform origin)
+            => origin.Cast<Transform>().FirstOrDefault(c => c.name.Contains("Camera Offset") || c.name.Contains("CameraOffset")) ?? origin;
 
         private static object AddXRInteractable(Dictionary<string, object> p)
         {
@@ -289,6 +357,9 @@ namespace UnityMcpPro
 
             if (string.IsNullOrEmpty(hand))
                 throw new ArgumentException("hand is required");
+            var model = string.IsNullOrEmpty(modelPrefab) ? null : AssetDatabase.LoadAssetAtPath<GameObject>(modelPrefab);
+            if (model == null && !string.IsNullOrEmpty(modelPrefab))
+                throw new ArgumentException($"No prefab at '{modelPrefab}'; nothing was changed");
 
             // Find XR Origin
             var xrOriginType = FindXRType("XROrigin") ?? FindXRType("XRRig");
@@ -302,18 +373,7 @@ namespace UnityMcpPro
             var originComp = origins[0] as Component;
             var originGo = originComp.gameObject;
 
-            // Find Camera Offset
-            Transform cameraOffset = null;
-            foreach (Transform child in originGo.transform)
-            {
-                if (child.name.Contains("Camera Offset") || child.name.Contains("CameraOffset"))
-                {
-                    cameraOffset = child;
-                    break;
-                }
-            }
-            if (cameraOffset == null)
-                cameraOffset = originGo.transform;
+            Transform cameraOffset = FindCameraOffset(originGo.transform);
 
             // Find or create controller GO
             string controllerName = $"{hand} Controller";
@@ -340,18 +400,6 @@ namespace UnityMcpPro
                 controllerGo.transform.SetParent(cameraOffset, false);
             }
 
-            // Add ActionBasedController or XRController
-            var actionControllerType = FindXRType("ActionBasedController");
-            var xrCtrlType = actionControllerType ?? FindXRType("XRController");
-            if (xrCtrlType != null && controllerGo.GetComponent(xrCtrlType) == null)
-                Undo.AddComponent(controllerGo, xrCtrlType);
-
-            // Add TrackedPoseDriver
-            var trackedPoseType = FindXRType("TrackedPoseDriver");
-            if (trackedPoseType != null && controllerGo.GetComponent(trackedPoseType) == null)
-                Undo.AddComponent(controllerGo, trackedPoseType);
-
-            // Remove existing interactors and add the requested one
             string interactorTypeName;
             switch (controllerType)
             {
@@ -369,33 +417,18 @@ namespace UnityMcpPro
                     break;
             }
 
-            var interactorType = FindXRType(interactorTypeName);
-            if (interactorType != null && controllerGo.GetComponent(interactorType) == null)
-                Undo.AddComponent(controllerGo, interactorType);
+            var warnings = new List<string>();
+            SetUpController(controllerGo, hand, interactorTypeName, warnings);
+            var others = controllerGo.GetComponents<Component>().Where(c => c != null).Select(c => c.GetType().Name)
+                .Where(n => n != interactorTypeName && (n == "XRDirectInteractor" || n == "XRRayInteractor" || n == "XRPokeInteractor")).ToList();
+            if (others.Count > 0)
+                warnings.Add($"The controller also still has {string.Join(", ", others)}. Remove it if this one takes its place.");
 
-            // Set model prefab if provided
-            if (!string.IsNullOrEmpty(modelPrefab))
+            if (model != null)
             {
-                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(modelPrefab);
-                if (prefab != null)
-                {
-                    try
-                    {
-                        // Try to set modelPrefab property on the controller
-                        var ctrlComp = controllerGo.GetComponent(xrCtrlType);
-                        if (ctrlComp != null)
-                        {
-                            var modelPrefabProp = xrCtrlType.GetProperty("modelPrefab") ??
-                                                   xrCtrlType.GetProperty("ModelPrefab");
-                            if (modelPrefabProp != null && modelPrefabProp.CanWrite)
-                                modelPrefabProp.SetValue(ctrlComp, prefab.transform);
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Debug.LogWarning($"Could not set controller model: {ex.Message}");
-                    }
-                }
+                var controller = controllerGo.GetComponent(FindXRType("ActionBasedController") ?? FindXRType("XRController") ?? typeof(Transform));
+                if (controller.GetType().GetProperty("modelPrefab") != null) Member.Set(controller, "modelPrefab", model.transform);
+                else warnings.Add("The model was not set: the controller component has no model prefab. Put the model under the controller instead.");
             }
 
             EditorUtility.SetDirty(controllerGo);
@@ -407,7 +440,8 @@ namespace UnityMcpPro
                 { "hand", hand },
                 { "controller_type", controllerType },
                 { "interactor", interactorTypeName },
-                { "path", GetGameObjectPath(controllerGo) }
+                { "path", GetGameObjectPath(controllerGo) },
+                { "warnings", warnings }
             };
         }
 
