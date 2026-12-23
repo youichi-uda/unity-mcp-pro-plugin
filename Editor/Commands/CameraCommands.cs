@@ -57,23 +57,6 @@ namespace UnityMcpPro
                     "Cinemachine package not installed. Add it via Window > Package Manager > Unity Registry > Cinemachine.");
         }
 
-        private static void SetPropertyViaReflection(object obj, string propName, object value)
-        {
-            var type = obj.GetType();
-            var prop = type.GetProperty(propName, BindingFlags.Public | BindingFlags.Instance);
-            if (prop != null && prop.CanWrite)
-            {
-                prop.SetValue(obj, value);
-                return;
-            }
-            var field = type.GetField(propName, BindingFlags.Public | BindingFlags.Instance);
-            if (field != null)
-            {
-                field.SetValue(obj, value);
-                return;
-            }
-        }
-
         private static object GetPropertyViaReflection(object obj, string propName)
         {
             var type = obj.GetType();
@@ -95,39 +78,17 @@ namespace UnityMcpPro
             string followPath = GetStringParam(p, "follow");
             string lookAtPath = GetStringParam(p, "look_at");
 
-            var vcamType = GetVirtualCameraType();
+            // Find everything first, so a wrong name leaves no half-made camera behind.
+            var follow = string.IsNullOrEmpty(followPath) ? null : FindGameObject(followPath).transform;
+            var lookAt = string.IsNullOrEmpty(lookAtPath) ? null : FindGameObject(lookAtPath).transform;
+            Vector3? position = string.IsNullOrEmpty(posStr) ? (Vector3?)null : TypeParser.ParseVector3(posStr);
+
             var go = new GameObject(name);
             Undo.RegisterCreatedObjectUndo(go, "MCP: Add Cinemachine Camera");
+            var vcam = go.AddComponent(GetVirtualCameraType());
+            if (position.HasValue) go.transform.position = position.Value;
 
-            var vcam = go.AddComponent(vcamType);
-
-            if (!string.IsNullOrEmpty(posStr))
-                go.transform.position = TypeParser.ParseVector3(posStr);
-
-            if (!string.IsNullOrEmpty(followPath))
-            {
-                var followGo = FindGameObject(followPath);
-                SetPropertyViaReflection(vcam, "Follow", followGo.transform);
-                // CM3 uses "Target" with sub-properties, try both
-                try
-                {
-                    var trackingTarget = vcamType.GetProperty("TrackingTarget");
-                    if (trackingTarget != null)
-                        trackingTarget.SetValue(vcam, followGo.transform);
-                }
-                catch { }
-            }
-
-            if (!string.IsNullOrEmpty(lookAtPath))
-            {
-                var lookGo = FindGameObject(lookAtPath);
-                SetPropertyViaReflection(vcam, "LookAt", lookGo.transform);
-            }
-
-            // Ensure a CinemachineBrain exists on the main camera
-            EnsureBrainExists();
-
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "name", go.name },
@@ -136,22 +97,47 @@ namespace UnityMcpPro
                 { "follow", followPath ?? "none" },
                 { "lookAt", lookAtPath ?? "none" }
             };
+
+            // A target alone does nothing: the camera moves and turns only with a body and an aim.
+            if (follow != null)
+            {
+                Member.Set(vcam, "Follow", follow);
+                var offset = position.HasValue ? position.Value - follow.position : (Vector3?)null;
+                result["body"] = SetBody(go, vcam, "Transposer", offset, null);
+            }
+            if (lookAt != null)
+            {
+                Member.Set(vcam, "LookAt", lookAt);
+                result["aim"] = SetAim(go, vcam, "Composer", null, null);
+            }
+
+            AddBrain(result);
+            return result;
         }
 
-        private static void EnsureBrainExists()
+        /// <summary>Cinemachine drives the scene through a CinemachineBrain on the main camera.</summary>
+        private static void AddBrain(Dictionary<string, object> result)
         {
-            var mainCam = Camera.main;
-            if (mainCam == null) return;
-
             Type brainType = FindCinemachineType("Unity.Cinemachine.CinemachineBrain")
                 ?? FindCinemachineType("Cinemachine.CinemachineBrain");
-
-            if (brainType == null) return;
-
-            if (mainCam.GetComponent(brainType) == null)
-            {
+            var mainCam = Camera.main;
+            if (brainType != null && mainCam != null && mainCam.GetComponent(brainType) == null)
                 Undo.AddComponent(mainCam.gameObject, brainType);
-            }
+
+            bool hasBrain = brainType != null && mainCam != null && mainCam.GetComponent(brainType) != null;
+            result["hasBrain"] = hasBrain;
+            if (!hasBrain)
+                result["warning"] = "No active camera has the MainCamera tag, so no CinemachineBrain was added. " +
+                    "Until a camera has one, this virtual camera does not affect the Game view.";
+        }
+
+        private static Component FindVirtualCamera(string targetPath, out GameObject go)
+        {
+            go = FindGameObject(targetPath);
+            var vcam = go.GetComponent(GetVirtualCameraType());
+            if (vcam == null)
+                throw new ArgumentException($"No {GetVirtualCameraType().Name} found on {targetPath}");
+            return vcam;
         }
 
         private static object SetCinemachineBody(Dictionary<string, object> p)
@@ -168,138 +154,107 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(bodyType))
                 throw new ArgumentException("body_type is required");
 
-            var go = FindGameObject(targetPath);
-            var vcamType = GetVirtualCameraType();
-            var vcam = go.GetComponent(vcamType);
-            if (vcam == null)
-                throw new ArgumentException($"No CinemachineVirtualCamera found on {targetPath}");
+            var vcam = FindVirtualCamera(targetPath, out var go);
+            var body = SetBody(go, vcam, bodyType,
+                string.IsNullOrEmpty(offsetStr) ? (Vector3?)null : TypeParser.ParseVector3(offsetStr),
+                damping >= 0 ? damping : (float?)null);
 
-            RecordUndo(vcam as UnityEngine.Object, "Set Cinemachine Body");
-
-            if (IsCinemachine3())
-            {
-                // CM3: Body behaviors are added as components on the same GameObject
-                SetCM3Body(go, vcam, bodyType, offsetStr, damping);
-            }
-            else
-            {
-                // CM2: Use reflection to set body via pipeline
-                SetCM2Body(vcam, bodyType, offsetStr, damping);
-            }
-
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "path", GetGameObjectPath(go) },
-                { "bodyType", bodyType },
-                { "followOffset", offsetStr ?? "default" }
+                { "bodyType", bodyType }
             };
+            foreach (var kvp in body) result[kvp.Key] = kvp.Value;
+            return result;
         }
 
-        private static void SetCM3Body(GameObject go, Component vcam, string bodyType, string offsetStr, float damping)
+        /// <summary>Puts the body on the camera and returns what it holds afterwards.</summary>
+        private static Dictionary<string, object> SetBody(GameObject go, Component vcam, string bodyType, Vector3? offset, float? damping)
         {
-            // CM3 uses component-based pipeline
-            string cm3TypeName = null;
-            switch (bodyType.ToLower())
+            bool cm3 = IsCinemachine3();
+            string typeName, offsetName = null;
+            string[] dampingNames;
+            switch (bodyType.ToLowerInvariant())
             {
                 case "transposer":
-                    cm3TypeName = "Unity.Cinemachine.CinemachineFollow";
+                    typeName = cm3 ? "CinemachineFollow" : "CinemachineTransposer";
+                    offsetName = cm3 ? "FollowOffset" : "m_FollowOffset";
+                    dampingNames = cm3 ? new[] { "TrackerSettings.PositionDamping" } : new[] { "m_XDamping", "m_YDamping", "m_ZDamping" };
                     break;
                 case "framingtransposer":
-                    cm3TypeName = "Unity.Cinemachine.CinemachinePositionComposer";
+                    typeName = cm3 ? "CinemachinePositionComposer" : "CinemachineFramingTransposer";
+                    dampingNames = cm3 ? new[] { "Damping" } : new[] { "m_XDamping", "m_YDamping", "m_ZDamping" };
                     break;
                 case "orbitaltransposer":
-                    cm3TypeName = "Unity.Cinemachine.CinemachineOrbitalFollow";
+                    typeName = cm3 ? "CinemachineOrbitalFollow" : "CinemachineOrbitalTransposer";
+                    offsetName = cm3 ? null : "m_FollowOffset";
+                    dampingNames = cm3 ? new[] { "TrackerSettings.PositionDamping" } : new[] { "m_XDamping", "m_YDamping", "m_ZDamping" };
                     break;
                 case "hardlocktotarget":
-                    cm3TypeName = "Unity.Cinemachine.CinemachineHardLockToTarget";
+                    typeName = "CinemachineHardLockToTarget";
+                    dampingNames = new[] { cm3 ? "Damping" : "m_Damping" };
                     break;
                 default:
                     throw new ArgumentException($"Unknown body type: {bodyType}. Use: Transposer, FramingTransposer, OrbitalTransposer, HardLockToTarget");
             }
+            if (offset.HasValue && offsetName == null)
+                throw new ArgumentException($"{typeName} has no follow offset; nothing was changed. Leave follow_offset out, or use body_type 'Transposer'. " +
+                    "The distance of the other types is a property of the component (update_component).");
 
-            var compType = FindCinemachineType(cm3TypeName);
-            if (compType == null)
-                throw new ArgumentException($"Cinemachine component type not found: {cm3TypeName}");
-
-            var existing = go.GetComponent(compType);
-            if (existing == null)
-                existing = Undo.AddComponent(go, compType);
-
-            if (!string.IsNullOrEmpty(offsetStr))
-            {
-                var offset = TypeParser.ParseVector3(offsetStr);
-                SetPropertyViaReflection(existing, "FollowOffset", offset);
-                SetPropertyViaReflection(existing, "TrackerSettings", null); // fallback
-            }
-
-            if (damping >= 0)
-            {
-                SetPropertyViaReflection(existing, "Damping", damping);
-            }
-        }
-
-        private static void SetCM2Body(object vcam, string bodyType, string offsetStr, float damping)
-        {
-            // CM2: GetCinemachineComponent with stage enum
-            var stageType = FindCinemachineType("Cinemachine.CinemachineCore+Stage");
-            if (stageType == null) return;
-
-            var bodyStage = Enum.Parse(stageType, "Body");
-
-            string cm2TypeName = null;
-            switch (bodyType.ToLower())
-            {
-                case "transposer":
-                    cm2TypeName = "Cinemachine.CinemachineTransposer";
-                    break;
-                case "framingtransposer":
-                    cm2TypeName = "Cinemachine.CinemachineFramingTransposer";
-                    break;
-                case "orbitaltransposer":
-                    cm2TypeName = "Cinemachine.CinemachineOrbitalTransposer";
-                    break;
-                case "hardlocktotarget":
-                    cm2TypeName = "Cinemachine.CinemachineHardLockToTarget";
-                    break;
-                default:
-                    throw new ArgumentException($"Unknown body type: {bodyType}. Use: Transposer, FramingTransposer, OrbitalTransposer, HardLockToTarget");
-            }
-
-            // Use AddCinemachineComponent via reflection
-            var vcamType = vcam.GetType();
-            var addMethod = vcamType.GetMethod("AddCinemachineComponent",
-                BindingFlags.Public | BindingFlags.Instance,
-                null, Type.EmptyTypes, null);
-
-            var compType = FindCinemachineType(cm2TypeName);
-            if (compType == null)
-                throw new ArgumentException($"Cinemachine component type not found: {cm2TypeName}");
-
-            // Use generic AddCinemachineComponent<T>
-            var genericAdd = vcamType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                .FirstOrDefault(m => m.Name == "AddCinemachineComponent" && m.IsGenericMethod);
-
-            if (genericAdd != null)
-            {
-                var specificAdd = genericAdd.MakeGenericMethod(compType);
-                var body = specificAdd.Invoke(vcam, null);
-
-                if (body != null)
+            var body = PutStage(go, vcam, typeName, "Body");
+            if (offset.HasValue) Member.Set(body, offsetName, offset.Value);
+            if (damping.HasValue)
+                foreach (string name in dampingNames)
                 {
-                    if (!string.IsNullOrEmpty(offsetStr))
-                    {
-                        var offset = TypeParser.ParseVector3(offsetStr);
-                        SetPropertyViaReflection(body, "m_FollowOffset", offset);
-                    }
-                    if (damping >= 0)
-                    {
-                        SetPropertyViaReflection(body, "m_XDamping", damping);
-                        SetPropertyViaReflection(body, "m_YDamping", damping);
-                        SetPropertyViaReflection(body, "m_ZDamping", damping);
-                    }
+                    bool perAxis = Member.Get(body, name) is Vector3;
+                    Member.Set(body, name, perAxis ? (object)(Vector3.one * damping.Value) : damping.Value);
                 }
+            EditorUtility.SetDirty(body);
+
+            var now = new Dictionary<string, object> { { "component", typeName } };
+            if (offsetName != null) now["followOffset"] = Member.Get(body, offsetName).ToString();
+            now["damping"] = string.Join(", ", dampingNames.Select(n => Member.Get(body, n).ToString()));
+            return now;
+        }
+
+        /// <summary>
+        /// The component of this type for a pipeline stage. Cinemachine uses only one per stage,
+        /// so another one there is replaced; one of the same type keeps its settings.
+        /// </summary>
+        private static Component PutStage(GameObject go, Component vcam, string typeName, string stage)
+        {
+            var type = FindCinemachineType((IsCinemachine3() ? "Unity.Cinemachine." : "Cinemachine.") + typeName);
+            if (type == null)
+                throw new InvalidOperationException($"This version of Cinemachine has no {typeName}");
+
+            if (!IsCinemachine3())
+            {
+                var stageType = FindCinemachineType("Cinemachine.CinemachineCore+Stage");
+                var get = vcam.GetType().GetMethod("GetCinemachineComponent", new[] { stageType });
+                var add = vcam.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                    .FirstOrDefault(m => m.Name == "AddCinemachineComponent" && m.IsGenericMethod);
+                if (get == null || add == null)
+                    throw new InvalidOperationException("This version of Cinemachine is not supported: its component pipeline was not found");
+                var current = get.Invoke(vcam, new[] { Enum.Parse(stageType, stage) }) as Component;
+                if (current != null && current.GetType() == type)
+                {
+                    RecordUndo(current, "Set Cinemachine " + stage);
+                    return current;
+                }
+                // This replaces the component of the stage.
+                return (Component)add.MakeGenericMethod(type).Invoke(vcam, null);
             }
+
+            var baseType = FindCinemachineType("Unity.Cinemachine.CinemachineComponentBase");
+            var component = go.GetComponent(type);
+            foreach (var other in go.GetComponents(baseType))
+                if (other != component && Member.Get(other, "Stage").ToString() == stage)
+                    Undo.DestroyObjectImmediate(other);
+
+            if (component == null) return Undo.AddComponent(go, type);
+            RecordUndo(component, "Set Cinemachine " + stage);
+            return component;
         }
 
         private static object SetCinemachineAim(Dictionary<string, object> p)
@@ -316,108 +271,83 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(aimType))
                 throw new ArgumentException("aim_type is required");
 
-            var go = FindGameObject(targetPath);
-            var vcamType = GetVirtualCameraType();
-            var vcam = go.GetComponent(vcamType);
-            if (vcam == null)
-                throw new ArgumentException($"No CinemachineVirtualCamera found on {targetPath}");
+            var vcam = FindVirtualCamera(targetPath, out var go);
+            var aim = SetAim(go, vcam, aimType,
+                deadZoneWidth >= 0 ? deadZoneWidth : (float?)null,
+                deadZoneHeight >= 0 ? deadZoneHeight : (float?)null);
 
-            RecordUndo(vcam as UnityEngine.Object, "Set Cinemachine Aim");
-
-            if (IsCinemachine3())
-            {
-                SetCM3Aim(go, aimType, deadZoneWidth, deadZoneHeight);
-            }
-            else
-            {
-                SetCM2Aim(vcam, aimType, deadZoneWidth, deadZoneHeight);
-            }
-
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "path", GetGameObjectPath(go) },
                 { "aimType", aimType }
             };
+            foreach (var kvp in aim) result[kvp.Key] = kvp.Value;
+            return result;
         }
 
-        private static void SetCM3Aim(GameObject go, string aimType, float deadZoneWidth, float deadZoneHeight)
+        private static Dictionary<string, object> SetAim(GameObject go, Component vcam, string aimType, float? deadZoneWidth, float? deadZoneHeight)
         {
-            string cm3TypeName = null;
-            switch (aimType.ToLower())
+            bool cm3 = IsCinemachine3();
+            string typeName;
+            bool hasDeadZone = false, group = false;
+            switch (aimType.ToLowerInvariant())
             {
                 case "composer":
-                    cm3TypeName = "Unity.Cinemachine.CinemachineRotationComposer";
+                    typeName = cm3 ? "CinemachineRotationComposer" : "CinemachineComposer";
+                    hasDeadZone = true;
                     break;
                 case "hardlookat":
-                    cm3TypeName = "Unity.Cinemachine.CinemachineHardLookAt";
+                    typeName = "CinemachineHardLookAt";
                     break;
                 case "groupcomposer":
-                    cm3TypeName = "Unity.Cinemachine.CinemachineGroupFraming";
+                    // In Cinemachine 3 this is a RotationComposer plus the GroupFraming extension.
+                    typeName = cm3 ? "CinemachineRotationComposer" : "CinemachineGroupComposer";
+                    hasDeadZone = true;
+                    group = cm3;
                     break;
                 case "pov":
-                    cm3TypeName = "Unity.Cinemachine.CinemachinePanTilt";
+                    typeName = cm3 ? "CinemachinePanTilt" : "CinemachinePOV";
                     break;
                 default:
                     throw new ArgumentException($"Unknown aim type: {aimType}. Use: Composer, HardLookAt, GroupComposer, POV");
             }
+            if (!hasDeadZone && (deadZoneWidth.HasValue || deadZoneHeight.HasValue))
+                throw new ArgumentException($"{aimType} has no dead zone; nothing was changed. Use aim_type 'Composer' or 'GroupComposer'.");
 
-            var compType = FindCinemachineType(cm3TypeName);
-            if (compType == null)
-                throw new ArgumentException($"Cinemachine component type not found: {cm3TypeName}");
-
-            var existing = go.GetComponent(compType);
-            if (existing == null)
-                existing = Undo.AddComponent(go, compType);
-
-            if (deadZoneWidth >= 0)
-                SetPropertyViaReflection(existing, "DeadZoneWidth", deadZoneWidth);
-            if (deadZoneHeight >= 0)
-                SetPropertyViaReflection(existing, "DeadZoneHeight", deadZoneHeight);
-        }
-
-        private static void SetCM2Aim(object vcam, string aimType, float deadZoneWidth, float deadZoneHeight)
-        {
-            string cm2TypeName = null;
-            switch (aimType.ToLower())
+            var aim = PutStage(go, vcam, typeName, "Aim");
+            if (group)
             {
-                case "composer":
-                    cm2TypeName = "Cinemachine.CinemachineComposer";
-                    break;
-                case "hardlookat":
-                    cm2TypeName = "Cinemachine.CinemachineHardLookAt";
-                    break;
-                case "groupcomposer":
-                    cm2TypeName = "Cinemachine.CinemachineGroupComposer";
-                    break;
-                case "pov":
-                    cm2TypeName = "Cinemachine.CinemachinePOV";
-                    break;
-                default:
-                    throw new ArgumentException($"Unknown aim type: {aimType}. Use: Composer, HardLookAt, GroupComposer, POV");
+                var framing = FindCinemachineType("Unity.Cinemachine.CinemachineGroupFraming");
+                if (framing == null) throw new InvalidOperationException("This version of Cinemachine has no CinemachineGroupFraming");
+                if (go.GetComponent(framing) == null) Undo.AddComponent(go, framing);
             }
 
-            var compType = FindCinemachineType(cm2TypeName);
-            if (compType == null)
-                throw new ArgumentException($"Cinemachine component type not found: {cm2TypeName}");
+            var now = new Dictionary<string, object> { { "component", typeName } };
+            if (!hasDeadZone) return now;
 
-            var vcamConcrete = vcam.GetType();
-            var genericAdd = vcamConcrete.GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                .FirstOrDefault(m => m.Name == "AddCinemachineComponent" && m.IsGenericMethod);
-
-            if (genericAdd != null)
+            if (cm3)
             {
-                var specificAdd = genericAdd.MakeGenericMethod(compType);
-                var aim = specificAdd.Invoke(vcam, null);
-
-                if (aim != null)
+                var size = (Vector2)Member.Get(aim, "Composition.DeadZone.Size");
+                if (deadZoneWidth.HasValue || deadZoneHeight.HasValue)
                 {
-                    if (deadZoneWidth >= 0)
-                        SetPropertyViaReflection(aim, "m_DeadZoneWidth", deadZoneWidth);
-                    if (deadZoneHeight >= 0)
-                        SetPropertyViaReflection(aim, "m_DeadZoneHeight", deadZoneHeight);
+                    size = new Vector2(deadZoneWidth ?? size.x, deadZoneHeight ?? size.y);
+                    Member.Set(aim, "Composition.DeadZone.Size", size);
+                    Member.Set(aim, "Composition.DeadZone.Enabled", true);
                 }
+                now["deadZoneEnabled"] = Member.Get(aim, "Composition.DeadZone.Enabled");
+                now["deadZoneWidth"] = size.x;
+                now["deadZoneHeight"] = size.y;
             }
+            else
+            {
+                if (deadZoneWidth.HasValue) Member.Set(aim, "m_DeadZoneWidth", deadZoneWidth.Value);
+                if (deadZoneHeight.HasValue) Member.Set(aim, "m_DeadZoneHeight", deadZoneHeight.Value);
+                now["deadZoneWidth"] = Member.Get(aim, "m_DeadZoneWidth");
+                now["deadZoneHeight"] = Member.Get(aim, "m_DeadZoneHeight");
+            }
+            EditorUtility.SetDirty(aim);
+            return now;
         }
 
         private static object GetCinemachineInfo(Dictionary<string, object> p)
@@ -513,107 +443,39 @@ namespace UnityMcpPro
             bool closed = GetBoolParam(p, "closed", false);
             var waypointStrs = GetStringListParam(p, "waypoints");
 
-            if (waypointStrs == null || waypointStrs.Length == 0)
+            if (waypointStrs == null || waypointStrs.Length < 2)
                 throw new ArgumentException("waypoints array is required (at least 2 points)");
+            var points = waypointStrs.Select(TypeParser.ParseVector3).ToArray();
+
+            var pathType = IsCinemachine3() ? null
+                : FindCinemachineType("Cinemachine.CinemachineSmoothPath") ?? FindCinemachineType("Cinemachine.CinemachinePath");
+            if (!IsCinemachine3() && pathType == null)
+                throw new InvalidOperationException("This version of Cinemachine has no path component");
 
             var go = new GameObject(name);
             Undo.RegisterCreatedObjectUndo(go, "MCP: Add Camera Path");
 
-            if (IsCinemachine3())
+            int count;
+            if (pathType == null)
             {
-                // CM3: Use CinemachineSplineDolly + SplineContainer
-                var splineContainerType = FindCinemachineType("UnityEngine.Splines.SplineContainer");
-                if (splineContainerType != null)
-                {
-                    var container = go.AddComponent(splineContainerType);
-                    // Spline API requires more complex setup; create points via reflection
-                    try
-                    {
-                        var splineProp = splineContainerType.GetProperty("Spline");
-                        if (splineProp != null)
-                        {
-                            var spline = splineProp.GetValue(container);
-                            var clearMethod = spline.GetType().GetMethod("Clear");
-                            clearMethod?.Invoke(spline, null);
-
-                            var addMethod = spline.GetType().GetMethod("Add",
-                                BindingFlags.Public | BindingFlags.Instance,
-                                null, new[] { typeof(float3Surrogate) }, null);
-
-                            // Fallback: use positions directly if API not accessible
-                            // CM3 splines are complex; set positions on child transforms as fallback
-                        }
-                    }
-                    catch { }
-                }
-
-                // Fallback: create waypoint child objects for visual reference
-                for (int i = 0; i < waypointStrs.Length; i++)
-                {
-                    var wpGo = new GameObject($"Waypoint {i}");
-                    wpGo.transform.SetParent(go.transform);
-                    wpGo.transform.position = TypeParser.ParseVector3(waypointStrs[i]);
-                    Undo.RegisterCreatedObjectUndo(wpGo, "MCP: Add Waypoint");
-                }
+                // Cinemachine 3 follows a Unity spline.
+                count = SplineCommands.AddSpline(go, points, closed, "AutoSmooth");
             }
             else
             {
-                // CM2: CinemachineSmoothPath
-                var pathType = FindCinemachineType("Cinemachine.CinemachineSmoothPath");
-                if (pathType == null)
-                    pathType = FindCinemachineType("Cinemachine.CinemachinePath");
-
-                if (pathType != null)
+                var path = go.AddComponent(pathType);
+                var waypointType = pathType.GetField("m_Waypoints")?.FieldType.GetElementType()
+                    ?? throw new MissingMemberException(pathType.Name, "m_Waypoints");
+                var waypoints = Array.CreateInstance(waypointType, points.Length);
+                for (int i = 0; i < points.Length; i++)
                 {
-                    var path = go.AddComponent(pathType);
-
-                    // Set waypoints via reflection
-                    var waypointsField = pathType.GetField("m_Waypoints",
-                        BindingFlags.Public | BindingFlags.Instance);
-                    if (waypointsField != null)
-                    {
-                        // CinemachineSmoothPath.Waypoint has 'position' field
-                        var waypointType = waypointsField.FieldType.GetElementType();
-                        if (waypointType != null)
-                        {
-                            var wpArray = Array.CreateInstance(waypointType, waypointStrs.Length);
-                            for (int i = 0; i < waypointStrs.Length; i++)
-                            {
-                                var wp = Activator.CreateInstance(waypointType);
-                                var posField = waypointType.GetField("position",
-                                    BindingFlags.Public | BindingFlags.Instance);
-                                if (posField != null)
-                                    posField.SetValue(wp, TypeParser.ParseVector3(waypointStrs[i]));
-                                wpArray.SetValue(wp, i);
-                            }
-                            waypointsField.SetValue(path, wpArray);
-                        }
-                    }
-
-                    // Set looped
-                    var loopedProp = pathType.GetProperty("Looped",
-                        BindingFlags.Public | BindingFlags.Instance);
-                    if (loopedProp != null)
-                        loopedProp.SetValue(path, closed);
-                    else
-                    {
-                        var loopedField = pathType.GetField("m_Looped",
-                            BindingFlags.Public | BindingFlags.Instance);
-                        if (loopedField != null)
-                            loopedField.SetValue(path, closed);
-                    }
+                    var waypoint = Activator.CreateInstance(waypointType);
+                    Member.Set(waypoint, "position", points[i]);
+                    waypoints.SetValue(waypoint, i);
                 }
-                else
-                {
-                    // Fallback: create waypoint child objects
-                    for (int i = 0; i < waypointStrs.Length; i++)
-                    {
-                        var wpGo = new GameObject($"Waypoint {i}");
-                        wpGo.transform.SetParent(go.transform);
-                        wpGo.transform.position = TypeParser.ParseVector3(waypointStrs[i]);
-                        Undo.RegisterCreatedObjectUndo(wpGo, "MCP: Add Waypoint");
-                    }
-                }
+                Member.Set(path, "m_Waypoints", waypoints);
+                Member.Set(path, "m_Looped", closed);
+                count = ((Array)Member.Get(path, "m_Waypoints")).Length;
             }
 
             return new Dictionary<string, object>
@@ -621,20 +483,20 @@ namespace UnityMcpPro
                 { "success", true },
                 { "name", go.name },
                 { "path", GetGameObjectPath(go) },
-                { "waypointCount", waypointStrs.Length },
-                { "closed", closed }
+                { "waypointCount", count },
+                { "closed", closed },
+                { "message", IsCinemachine3()
+                    ? "Path created. To move a camera along it, add CinemachineSplineDolly to the CinemachineCamera and set its Spline to this object."
+                    : "Path created. To move a camera along it, give the virtual camera a Tracked Dolly body and set its Path to this object." }
             };
         }
-
-        // Dummy type for spline reflection (never instantiated)
-        private struct float3Surrogate { }
 
         private static object SetupCameraFollow(Dictionary<string, object> p)
         {
             RequireCinemachine();
 
             string followTargetPath = GetStringParam(p, "follow_target");
-            string offsetStr = GetStringParam(p, "offset", "0,5,-10");
+            var offset = TypeParser.ParseVector3(GetStringParam(p, "offset", "0,5,-10"));
             float damping = GetFloatParam(p, "damping", 1f);
 
             if (string.IsNullOrEmpty(followTargetPath))
@@ -642,96 +504,28 @@ namespace UnityMcpPro
 
             var followTarget = FindGameObject(followTargetPath);
 
-            // Create virtual camera
-            var vcamType = GetVirtualCameraType();
             var go = new GameObject("Follow Camera");
             Undo.RegisterCreatedObjectUndo(go, "MCP: Setup Camera Follow");
-
-            var vcam = go.AddComponent(vcamType);
-
-            // Set follow and look at
-            SetPropertyViaReflection(vcam, "Follow", followTarget.transform);
-            SetPropertyViaReflection(vcam, "LookAt", followTarget.transform);
-
-            // CM3 tracking target
-            try
-            {
-                var trackingTarget = vcamType.GetProperty("TrackingTarget");
-                if (trackingTarget != null)
-                    trackingTarget.SetValue(vcam, followTarget.transform);
-            }
-            catch { }
-
-            // Position the camera at offset from target
-            var offset = TypeParser.ParseVector3(offsetStr);
             go.transform.position = followTarget.transform.position + offset;
 
-            // Set up body (Transposer / CinemachineFollow)
-            if (IsCinemachine3())
-            {
-                var followCompType = FindCinemachineType("Unity.Cinemachine.CinemachineFollow");
-                if (followCompType != null)
-                {
-                    var followComp = go.AddComponent(followCompType);
-                    SetPropertyViaReflection(followComp, "FollowOffset", offset);
-                    SetPropertyViaReflection(followComp, "Damping", new Vector3(damping, damping, damping));
-                }
+            var vcam = go.AddComponent(GetVirtualCameraType());
+            Member.Set(vcam, "Follow", followTarget.transform);
+            Member.Set(vcam, "LookAt", followTarget.transform);
+            var body = SetBody(go, vcam, "Transposer", offset, damping);
+            SetAim(go, vcam, "Composer", null, null);
 
-                var aimCompType = FindCinemachineType("Unity.Cinemachine.CinemachineRotationComposer");
-                if (aimCompType != null)
-                {
-                    go.AddComponent(aimCompType);
-                }
-            }
-            else
-            {
-                // CM2: AddCinemachineComponent<CinemachineTransposer>
-                var transposerType = FindCinemachineType("Cinemachine.CinemachineTransposer");
-                if (transposerType != null)
-                {
-                    var genericAdd = vcamType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                        .FirstOrDefault(m => m.Name == "AddCinemachineComponent" && m.IsGenericMethod);
-                    if (genericAdd != null)
-                    {
-                        var specificAdd = genericAdd.MakeGenericMethod(transposerType);
-                        var transposer = specificAdd.Invoke(vcam, null);
-                        if (transposer != null)
-                        {
-                            SetPropertyViaReflection(transposer, "m_FollowOffset", offset);
-                            SetPropertyViaReflection(transposer, "m_XDamping", damping);
-                            SetPropertyViaReflection(transposer, "m_YDamping", damping);
-                            SetPropertyViaReflection(transposer, "m_ZDamping", damping);
-                        }
-                    }
-                }
-
-                // Add Composer for aim
-                var composerType = FindCinemachineType("Cinemachine.CinemachineComposer");
-                if (composerType != null)
-                {
-                    var genericAdd = vcamType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                        .FirstOrDefault(m => m.Name == "AddCinemachineComponent" && m.IsGenericMethod);
-                    if (genericAdd != null)
-                    {
-                        var specificAdd = genericAdd.MakeGenericMethod(composerType);
-                        specificAdd.Invoke(vcam, null);
-                    }
-                }
-            }
-
-            // Ensure brain exists
-            EnsureBrainExists();
-
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "name", go.name },
                 { "path", GetGameObjectPath(go) },
                 { "followTarget", GetGameObjectPath(followTarget) },
-                { "offset", offsetStr },
-                { "damping", damping },
+                { "offset", body["followOffset"] },
+                { "damping", body["damping"] },
                 { "cinemachineVersion", IsCinemachine3() ? "3.x" : "2.x" }
             };
+            AddBrain(result);
+            return result;
         }
     }
 }
