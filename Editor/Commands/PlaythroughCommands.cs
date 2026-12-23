@@ -12,7 +12,7 @@ namespace UnityMcpPro
     public class PlaythroughCommands : BaseCommand
     {
         // Static storage for last playthrough results
-        private static Dictionary<string, object> _lastResults;
+        private static List<object> _actionResults;
         private static List<Dictionary<string, object>> _capturedLogs;
         private static List<float> _frameTimes;
         private static List<string> _screenshotPaths;
@@ -44,6 +44,60 @@ namespace UnityMcpPro
         private static object RunPlaythrough(Dictionary<string, object> p)
         {
             float duration = GetFloatParam(p, "duration", 10f);
+            if (duration <= 0) throw new ArgumentException("duration must be more than 0");
+            var actions = new List<object>();
+            if (p.TryGetValue("actions", out var given) && given is List<object> list)
+                foreach (var item in list)
+                {
+                    // Everything is checked before the game starts, not in the middle of the run.
+                    if (!(item is Dictionary<string, object> action)) throw new ArgumentException("Each action needs time and type");
+                    string type = GetStringParam(action, "type");
+                    string value = GetStringParam(action, "value", "");
+                    float time = GetFloatParam(action, "time");
+                    if (time > duration)
+                        throw new ArgumentException($"The {type} action at {time}s is after the end of the run ({duration}s); nothing was started");
+                    if (type == "key") InputCommands.CheckKey(value);
+                    else if (type == "mouse_click") ClickPlace(value);
+                    else if (type != "screenshot" && type != "wait")
+                        throw new ArgumentException($"Unknown action type: {type}. Use: key, mouse_click, screenshot, wait");
+                    actions.Add(action);
+                }
+            actions = actions.OrderBy(a => GetFloatParam((Dictionary<string, object>)a, "time")).ToList();
+
+            bool logs = GetBoolParam(p, "capture_logs", true), fps = GetBoolParam(p, "capture_fps", true);
+            PlayRun.Start("playthrough", new Dictionary<string, object>
+                { { "duration", duration }, { "capture_logs", logs }, { "capture_fps", fps }, { "actions", actions } });
+
+            return new Dictionary<string, object>
+            {
+                { "status", "started" },
+                { "duration", duration },
+                { "actionCount", actions.Count },
+                { "captureLogs", logs },
+                { "captureFps", fps },
+                { "survives_reload", true },
+                { "sends_input", true },
+                { "message", $"Playthrough started for {duration}s with {actions.Count} scheduled actions. Read it with get_playthrough_results when the time is over." +
+                    (actions.Any(a => GetStringParam((Dictionary<string, object>)a, "type") is string t && (t == "key" || t == "mouse_click"))
+                        ? " The keys and clicks only reach the game while Unity is the active window; actionResults says which ones did." : "") }
+            };
+        }
+
+        /// <summary>"x,y" in pixels of the game from the bottom left. Without them the click goes to where the pointer is.</summary>
+        private static Dictionary<string, object> ClickPlace(string value)
+        {
+            var click = new Dictionary<string, object> { { "action", "click" } };
+            if (string.IsNullOrWhiteSpace(value)) return click;
+            var at = TypeParser.ParseVector2(value);
+            click["x"] = at.x;
+            click["y"] = at.y;
+            return click;
+        }
+
+        /// <summary>Called by PlayRun in Play Mode.</summary>
+        internal static void Begin(Dictionary<string, object> p)
+        {
+            float duration = GetFloatParam(p, "duration", 10f);
             _captureLogs = GetBoolParam(p, "capture_logs", true);
             _captureFps = GetBoolParam(p, "capture_fps", true);
 
@@ -59,36 +113,22 @@ namespace UnityMcpPro
             _capturedLogs = new List<Dictionary<string, object>>();
             _frameTimes = new List<float>();
             _screenshotPaths = new List<string>();
-            _lastResults = null;
+            _actionResults = new List<object>();
             _isRunning = true;
 
             // Register log callback
+            Application.logMessageReceived -= OnLogMessage;
             if (_captureLogs)
             {
                 Application.logMessageReceived += OnLogMessage;
-            }
-
-            // Enter play mode
-            if (!EditorApplication.isPlaying)
-            {
-                EditorApplication.isPlaying = true;
             }
 
             _startTime = (float)EditorApplication.timeSinceStartup;
             _endTime = _startTime + duration;
 
             // Register update callback
+            EditorApplication.update -= PlaythroughUpdate;
             EditorApplication.update += PlaythroughUpdate;
-
-            return new Dictionary<string, object>
-            {
-                { "status", "started" },
-                { "duration", duration },
-                { "actionCount", _scheduledActions.Count },
-                { "captureLogs", _captureLogs },
-                { "captureFps", _captureFps },
-                { "message", $"Playthrough started for {duration}s with {_scheduledActions.Count} scheduled actions" }
-            };
         }
 
         private static void PlaythroughUpdate()
@@ -105,37 +145,32 @@ namespace UnityMcpPro
             }
 
             // Execute scheduled actions
-            while (_nextActionIndex < _scheduledActions.Count)
+            while (EditorApplication.isPlaying && _nextActionIndex < _scheduledActions.Count)
             {
                 var actionObj = _scheduledActions[_nextActionIndex] as Dictionary<string, object>;
                 if (actionObj == null) { _nextActionIndex++; continue; }
 
-                float actionTime = 0f;
-                if (actionObj.ContainsKey("time"))
-                {
-                    if (actionObj["time"] is double d) actionTime = (float)d;
-                    else if (actionObj["time"] is long l) actionTime = l;
-                    else float.TryParse(actionObj["time"].ToString(), out actionTime);
-                }
+                if (elapsed < GetFloatParam(actionObj, "time")) break;
 
-                if (elapsed < actionTime) break;
-
-                string actionType = actionObj.ContainsKey("type") ? actionObj["type"].ToString() : "";
-                string actionValue = actionObj.ContainsKey("value") ? actionObj["value"].ToString() : "";
+                string actionType = GetStringParam(actionObj, "type", "");
+                string actionValue = GetStringParam(actionObj, "value", "");
+                var outcome = new Dictionary<string, object>
+                    { { "time", Math.Round(elapsed, 2) }, { "type", actionType }, { "value", actionValue }, { "success", true } };
+                _actionResults.Add(outcome);
 
                 try
                 {
                     switch (actionType)
                     {
                         case "key":
-                            Debug.Log($"[Playthrough] Key press: {actionValue} at {elapsed:F2}s");
+                            CopyWarning(InputCommands.SimulateKey(new Dictionary<string, object> { { "key", actionValue }, { "action", "tap" } }), outcome);
                             break;
                         case "screenshot":
                             string path = TakePlaythroughScreenshot(actionValue, elapsed);
                             _screenshotPaths.Add(path);
                             break;
                         case "mouse_click":
-                            Debug.Log($"[Playthrough] Mouse click at {elapsed:F2}s");
+                            CopyWarning(InputCommands.SimulateMouse(ClickPlace(actionValue)), outcome);
                             break;
                         case "wait":
                             // No-op; time-based scheduling handles this
@@ -144,7 +179,8 @@ namespace UnityMcpPro
                 }
                 catch (Exception ex)
                 {
-                    Debug.LogWarning($"[Playthrough] Action error: {ex.Message}");
+                    outcome["success"] = false;
+                    outcome["error"] = ex.Message;
                 }
 
                 _nextActionIndex++;
@@ -153,11 +189,16 @@ namespace UnityMcpPro
             // Check if playthrough is done
             if (now >= _endTime || !EditorApplication.isPlaying)
             {
-                FinishPlaythrough();
+                FinishPlaythrough(now < _endTime);
             }
         }
 
-        private static void FinishPlaythrough()
+        private static void CopyWarning(object answer, Dictionary<string, object> outcome)
+        {
+            if (answer is Dictionary<string, object> a && a.TryGetValue("warning", out var warning)) outcome["warning"] = warning;
+        }
+
+        private static void FinishPlaythrough(bool early)
         {
             _isRunning = false;
             EditorApplication.update -= PlaythroughUpdate;
@@ -196,16 +237,22 @@ namespace UnityMcpPro
                 }
             }
 
-            _lastResults = new Dictionary<string, object>
+            int done = _actionResults.Count(a => (bool)((Dictionary<string, object>)a)["success"]);
+            var results = new Dictionary<string, object>
             {
-                { "status", "completed" },
+                { "status", early ? "stopped_early" : "completed" },
                 { "totalDuration", Math.Round(EditorApplication.timeSinceStartup - _startTime, 2) },
                 { "fps", fpsStats },
                 { "logCount", _capturedLogs.Count },
                 { "logs", _capturedLogs.Take(200).ToList() },
                 { "screenshots", _screenshotPaths },
-                { "actionsExecuted", _nextActionIndex }
+                { "actionsExecuted", done },
+                { "actionsFailed", _actionResults.Count - done },
+                { "actionsNotReached", _scheduledActions.Count - _nextActionIndex },
+                { "actionResults", _actionResults }
             };
+            if (early) results["message"] = "Play Mode ended before the time was over.";
+            PlayRun.Finish("playthrough", results);
 
             // Exit play mode
             if (EditorApplication.isPlaying)
@@ -251,132 +298,210 @@ namespace UnityMcpPro
             string scriptPath = GetStringParam(p, "script_path");
             if (string.IsNullOrEmpty(scriptPath))
                 scriptPath = $"Assets/Tests/Scenarios/{name}Scenario.cs";
+            if (!scriptPath.StartsWith("Assets/")) scriptPath = "Assets/" + scriptPath;
+            if (!scriptPath.EndsWith(".cs")) scriptPath += ".cs";
 
-            // Generate C# script
-            var sb = new StringBuilder();
-            sb.AppendLine("using System.Collections;");
-            sb.AppendLine("using UnityEngine;");
-            sb.AppendLine();
-            sb.AppendLine($"public class {name}Scenario : MonoBehaviour");
-            sb.AppendLine("{");
-            sb.AppendLine("    private int _assertsPassed;");
-            sb.AppendLine("    private int _assertsFailed;");
-            sb.AppendLine();
-            sb.AppendLine("    public IEnumerator RunScenario()");
-            sb.AppendLine("    {");
-            sb.AppendLine($"        Debug.Log(\"[Scenario] Starting: {name}\");");
+            string className = ClassNameOf(scriptPath);
+            string code = GenerateScenario(className, name, steps, ScenarioKey, out bool usesInput);
+            if (usesInput) RequireInputReference(scriptPath);
 
-            foreach (var stepObj in steps)
-            {
-                var step = stepObj as Dictionary<string, object>;
-                if (step == null) continue;
-
-                string action = step.ContainsKey("action") ? step["action"].ToString() : "";
-
-                switch (action)
-                {
-                    case "wait":
-                        float dur = 1f;
-                        if (step.ContainsKey("duration"))
-                        {
-                            if (step["duration"] is double dv) dur = (float)dv;
-                            else float.TryParse(step["duration"].ToString(), out dur);
-                        }
-                        sb.AppendLine($"        yield return new WaitForSeconds({dur}f);");
-                        break;
-
-                    case "press_key":
-                        string key = step.ContainsKey("key") ? step["key"].ToString() : "Space";
-                        sb.AppendLine($"        Debug.Log(\"[Scenario] Press key: {key}\");");
-                        sb.AppendLine($"        // Simulate key press for {key}");
-                        sb.AppendLine($"        yield return null;");
-                        break;
-
-                    case "assert_exists":
-                        string obj = step.ContainsKey("object") ? step["object"].ToString() : "";
-                        sb.AppendLine($"        if (GameObject.Find(\"{obj}\") != null)");
-                        sb.AppendLine("        {");
-                        sb.AppendLine($"            Debug.Log(\"[Scenario] PASS: '{obj}' exists\");");
-                        sb.AppendLine("            _assertsPassed++;");
-                        sb.AppendLine("        }");
-                        sb.AppendLine("        else");
-                        sb.AppendLine("        {");
-                        sb.AppendLine($"            Debug.LogError(\"[Scenario] FAIL: '{obj}' not found\");");
-                        sb.AppendLine("            _assertsFailed++;");
-                        sb.AppendLine("        }");
-                        break;
-
-                    case "assert_not_exists":
-                        string obj2 = step.ContainsKey("object") ? step["object"].ToString() : "";
-                        sb.AppendLine($"        if (GameObject.Find(\"{obj2}\") == null)");
-                        sb.AppendLine("        {");
-                        sb.AppendLine($"            Debug.Log(\"[Scenario] PASS: '{obj2}' does not exist\");");
-                        sb.AppendLine("            _assertsPassed++;");
-                        sb.AppendLine("        }");
-                        sb.AppendLine("        else");
-                        sb.AppendLine("        {");
-                        sb.AppendLine($"            Debug.LogError(\"[Scenario] FAIL: '{obj2}' still exists\");");
-                        sb.AppendLine("            _assertsFailed++;");
-                        sb.AppendLine("        }");
-                        break;
-
-                    case "screenshot":
-                        string ssName = step.ContainsKey("name") ? step["name"].ToString() : "screenshot";
-                        sb.AppendLine($"        ScreenCapture.CaptureScreenshot(\"PlaythroughCaptures/{ssName}.png\");");
-                        sb.AppendLine($"        Debug.Log(\"[Scenario] Screenshot: {ssName}\");");
-                        sb.AppendLine("        yield return null;");
-                        break;
-
-                    case "mouse_click":
-                        sb.AppendLine("        // Mouse click simulation");
-                        sb.AppendLine("        yield return null;");
-                        break;
-
-                    case "log":
-                        string msg = step.ContainsKey("message") ? step["message"].ToString() : "";
-                        sb.AppendLine($"        Debug.Log(\"[Scenario] {msg}\");");
-                        break;
-                }
-            }
-
-            sb.AppendLine($"        Debug.Log($\"[Scenario] Completed: {name} - Passed: {{_assertsPassed}}, Failed: {{_assertsFailed}}\");");
-            sb.AppendLine("        yield break;");
-            sb.AppendLine("    }");
-            sb.AppendLine("}");
-
-            // Write file
-            RefuseOverwrite(p, scriptPath, sb.ToString());
-            string fullPath = Path.Combine(Application.dataPath, "..", scriptPath);
-            string dir = Path.GetDirectoryName(fullPath);
-            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-
-            File.WriteAllText(fullPath, sb.ToString());
+            RefuseTakenTypeNames(new[] { className }, scriptPath);
+            RefuseOverwrite(p, scriptPath, code);
+            string fullPath = Path.Combine(ProjectRoot, scriptPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(fullPath));
+            File.WriteAllText(fullPath, code);
             AssetDatabase.Refresh();
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "scriptPath", scriptPath },
                 { "stepCount", steps.Count },
-                { "message", $"Scenario '{name}' created at {scriptPath}" }
+                { "sends_input", true },
+                { "message", $"Scenario '{name}' created at {scriptPath}. It is not in the scene yet." },
+                { "next_steps", new List<string>
+                    {
+                        "Wait until the script has compiled, then attach it to an object with attach_script.",
+                        "It runs when Play Mode starts (play_scene). Read the lines with [Scenario] with get_console_logs."
+                    } }
             };
+            if (usesInput)
+                result["warning"] = "The keys and clicks reach only code that uses the Input System package (not UnityEngine.Input), and only while the Game view has the focus.";
+            return result;
+        }
+
+        /// <summary>The name in UnityEngine.InputSystem.Key.</summary>
+        private static string ScenarioKey(string name)
+        {
+#if HAS_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
+            return name == null ? null : InputCommands.MapKeyNameToInputSystemKey(name).ToString();
+#else
+            throw new InvalidOperationException("press_key and mouse_click in a scenario script need the Input System package (com.unity.inputsystem), " +
+                "turned on in Project Settings > Player > Active Input Handling; nothing was written. run_playthrough can send input without it on Windows.");
+#endif
+        }
+
+        private static void RequireInputReference(string scriptPath)
+        {
+            string definition = UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromScriptPath(scriptPath);
+            if (string.IsNullOrEmpty(definition)) return;
+            string text = File.ReadAllText(definition);
+            string input = UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName("Unity.InputSystem");
+            if (text.Contains("\"Unity.InputSystem\"") || (!string.IsNullOrEmpty(input) && text.Contains(AssetDatabase.AssetPathToGUID(input)))) return;
+            throw new InvalidOperationException($"The script would belong to {definition}, which does not reference Unity.InputSystem, so it would not compile; nothing was written. " +
+                "Add that reference, or give a script_path outside its folder.");
+        }
+
+        private static string GenerateScenario(string className, string name, List<object> steps, Func<string, string> keyName, out bool usesInput)
+        {
+            // Safe inside a C# string.
+            string Text(string value) => value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "").Replace("\n", "\\n");
+            string Number(float value) => value.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "f";
+            string Need(Dictionary<string, object> step, string key)
+            {
+                string value = GetStringParam(step, key);
+                if (string.IsNullOrEmpty(value)) throw new ArgumentException($"A {GetStringParam(step, "action")} step needs '{key}'; nothing was written");
+                return value;
+            }
+
+            var body = new StringBuilder();
+            bool keys = false, clicks = false;
+            foreach (var item in steps)
+            {
+                if (!(item is Dictionary<string, object> step)) throw new ArgumentException("Each step needs 'action'; nothing was written");
+                string action = GetStringParam(step, "action");
+                switch (action)
+                {
+                    case "wait":
+                        body.AppendLine($"        yield return new WaitForSeconds({Number(GetFloatParam(step, "duration", 1f))});");
+                        break;
+
+                    case "press_key":
+                        string key = GetStringParam(step, "key", "Space");
+                        body.AppendLine($"        yield return PressKey(Key.{keyName(key)});");
+                        keys = true;
+                        break;
+
+                    case "mouse_click":
+                        Need(step, "x");
+                        Need(step, "y");
+                        keyName(null);
+                        body.AppendLine($"        yield return Click(new Vector2({Number(GetFloatParam(step, "x"))}, {Number(GetFloatParam(step, "y"))}));");
+                        clicks = true;
+                        break;
+
+                    case "assert_exists":
+                    case "assert_not_exists":
+                        body.AppendLine($"        Check(\"{Text(Need(step, "object"))}\", {(action == "assert_exists" ? "true" : "false")});");
+                        break;
+
+                    case "screenshot":
+                        string file = GetStringParam(step, "name", "screenshot");
+                        body.AppendLine("        System.IO.Directory.CreateDirectory(\"PlaythroughCaptures\");");
+                        body.AppendLine($"        ScreenCapture.CaptureScreenshot(\"PlaythroughCaptures/{Text(file)}.png\");");
+                        body.AppendLine($"        Debug.Log(\"[Scenario] Screenshot: {Text(file)}\");");
+                        body.AppendLine("        yield return null;");
+                        break;
+
+                    case "log":
+                        body.AppendLine($"        Debug.Log(\"[Scenario] {Text(GetStringParam(step, "message", ""))}\");");
+                        break;
+
+                    default:
+                        throw new ArgumentException($"Unknown step action: {action}. Use: wait, press_key, mouse_click, assert_exists, assert_not_exists, screenshot, log. Nothing was written.");
+                }
+            }
+            usesInput = keys || clicks;
+
+            var sb = new StringBuilder();
+            sb.AppendLine("using System.Collections;");
+            sb.AppendLine("using UnityEngine;");
+            if (usesInput)
+            {
+                sb.AppendLine("using UnityEngine.InputSystem;");
+                sb.AppendLine("using UnityEngine.InputSystem.LowLevel;");
+            }
+            sb.AppendLine();
+            sb.AppendLine($"public class {className} : MonoBehaviour");
+            sb.AppendLine("{");
+            sb.AppendLine("    private int _assertsPassed;");
+            sb.AppendLine("    private int _assertsFailed;");
+            sb.AppendLine();
+            sb.AppendLine("    private IEnumerator Start() => RunScenario();");
+            sb.AppendLine();
+            sb.AppendLine("    public IEnumerator RunScenario()");
+            sb.AppendLine("    {");
+            sb.AppendLine($"        Debug.Log(\"[Scenario] Starting: {Text(name)}\");");
+            sb.Append(body);
+            sb.AppendLine($"        Debug.Log(\"[Scenario] Completed: {Text(name)} - Passed: \" + _assertsPassed + \", Failed: \" + _assertsFailed);");
+            sb.AppendLine("        yield break;");
+            sb.AppendLine("    }");
+            sb.AppendLine();
+            sb.AppendLine("    private void Check(string path, bool shouldExist)");
+            sb.AppendLine("    {");
+            sb.AppendLine("        bool exists = GameObject.Find(path) != null;");
+            sb.AppendLine("        string text = \"'\" + path + \"' \" + (exists ? \"exists\" : \"does not exist\");");
+            sb.AppendLine("        if (exists == shouldExist)");
+            sb.AppendLine("        {");
+            sb.AppendLine("            _assertsPassed++;");
+            sb.AppendLine("            Debug.Log(\"[Scenario] PASS: \" + text);");
+            sb.AppendLine("        }");
+            sb.AppendLine("        else Fail(text);");
+            sb.AppendLine("    }");
+            sb.AppendLine();
+            sb.AppendLine("    private void Fail(string text)");
+            sb.AppendLine("    {");
+            sb.AppendLine("        _assertsFailed++;");
+            sb.AppendLine("        Debug.LogError(\"[Scenario] FAIL: \" + text);");
+            sb.AppendLine("    }");
+            if (keys)
+            {
+                sb.AppendLine();
+                sb.AppendLine("    private IEnumerator PressKey(Key key)");
+                sb.AppendLine("    {");
+                sb.AppendLine("        if (Keyboard.current == null) { Fail(\"no keyboard, \" + key + \" was not pressed\"); yield break; }");
+                sb.AppendLine("        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(key));");
+                sb.AppendLine("        yield return new WaitForSeconds(0.1f);");
+                sb.AppendLine("        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());");
+                sb.AppendLine("        yield return null;");
+                sb.AppendLine("    }");
+            }
+            if (clicks)
+            {
+                sb.AppendLine();
+                sb.AppendLine("    // Pixels of the game, from the bottom left.");
+                sb.AppendLine("    private IEnumerator Click(Vector2 at)");
+                sb.AppendLine("    {");
+                sb.AppendLine("        if (Mouse.current == null) { Fail(\"no mouse, \" + at + \" was not clicked\"); yield break; }");
+                sb.AppendLine("        InputSystem.QueueStateEvent(Mouse.current, new MouseState { position = at });");
+                sb.AppendLine("        yield return null;");
+                sb.AppendLine("        InputSystem.QueueStateEvent(Mouse.current, new MouseState { position = at }.WithButton(MouseButton.Left));");
+                sb.AppendLine("        yield return null;");
+                sb.AppendLine("        InputSystem.QueueStateEvent(Mouse.current, new MouseState { position = at });");
+                sb.AppendLine("        yield return null;");
+                sb.AppendLine("    }");
+            }
+            sb.AppendLine("}");
+            return sb.ToString();
         }
 
         private static object GetPlaythroughResults(Dictionary<string, object> p)
         {
-            if (_lastResults == null)
+            string state = PlayRun.State("playthrough", out var results);
+            if (results == null)
             {
                 return new Dictionary<string, object>
                 {
                     { "success", false },
-                    { "message", "No playthrough results available. Run 'run_playthrough' first." }
+                    { "status", state },
+                    { "message", PlayRun.Explain("playthrough", state) ?? "No playthrough results available. Run 'run_playthrough' first." }
                 };
             }
 
             return new Dictionary<string, object>
             {
                 { "success", true },
-                { "data", _lastResults }
+                { "data", results }
             };
         }
 

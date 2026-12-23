@@ -89,6 +89,7 @@ namespace UnityMcpPro
         private const uint INPUT_KEYBOARD = 1;
         private const uint INPUT_MOUSE = 0;
         private const uint KEYEVENTF_KEYDOWN = 0x0000;
+        private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
         private const uint KEYEVENTF_KEYUP = 0x0002;
         private const uint KEYEVENTF_SCANCODE = 0x0008;
         private const uint MOUSEEVENTF_MOVE = 0x0001;
@@ -110,7 +111,17 @@ namespace UnityMcpPro
         // =================================================================
         // simulate_key
         // =================================================================
-        private static object SimulateKey(Dictionary<string, object> p)
+        /// <summary>Throws when simulate_key doesn't know this key.</summary>
+        internal static void CheckKey(string name)
+        {
+#if UNITY_EDITOR_WIN || !HAS_INPUT_SYSTEM
+            MapKeyNameToVK(name);
+#else
+            MapKeyNameToInputSystemKey(name);
+#endif
+        }
+
+        internal static object SimulateKey(Dictionary<string, object> p)
         {
             string keyName = GetStringParam(p, "key");
             string action = GetStringParam(p, "action", "tap");
@@ -118,6 +129,9 @@ namespace UnityMcpPro
 
             if (string.IsNullOrEmpty(keyName))
                 throw new ArgumentException("key is required (e.g. 'Space', 'W', 'A', 'LeftArrow')");
+            CheckKey(keyName);
+            // A key can always be let go, so that none stays down.
+            if (action.ToLower() != "release") GameInput.Require();
 
 #if UNITY_EDITOR_WIN
             ushort vk = MapKeyNameToVK(keyName);
@@ -169,7 +183,7 @@ namespace UnityMcpPro
                 case "press":
                     _heldInputKeys.Add(key);
                     InputSystem.QueueStateEvent(keyboard, new KeyboardState(_heldInputKeys.ToArray()));
-                    return Success($"Key '{keyName}' pressed (held down)");
+                    return Queued($"Key '{keyName}' pressed (held down)");
 
                 case "release":
                     _heldInputKeys.Remove(key);
@@ -196,7 +210,7 @@ namespace UnityMcpPro
                         }
                     };
                     UnityEditor.EditorApplication.update += tapCallback;
-                    return Success($"Key '{keyName}' tapped (duration: {duration}s)");
+                    return Queued($"Key '{keyName}' tapped (duration: {duration}s)");
 
                 default:
                     throw new ArgumentException($"Unknown action '{action}'. Use 'press', 'release', or 'tap'.");
@@ -210,37 +224,59 @@ namespace UnityMcpPro
         // =================================================================
         // simulate_mouse
         // =================================================================
-        private static object SimulateMouse(Dictionary<string, object> p)
+        internal static object SimulateMouse(Dictionary<string, object> p)
         {
             string action = GetStringParam(p, "action", "click");
             float x = GetFloatParam(p, "x", 0);
             float y = GetFloatParam(p, "y", 0);
             string button = GetStringParam(p, "button", "left");
+            bool relative = GetBoolParam(p, "relative");
+            bool Given(string key) => p.TryGetValue(key, out var value) && value != null;
+            if (relative && action.ToLower() != "move")
+                throw new ArgumentException("relative works only with action 'move'. Nothing was sent.");
+            bool hasPlace = Given("x") && Given("y") && !relative && action.ToLower() != "scroll";
+            if (!hasPlace && !relative && action.ToLower() != "scroll" && (Given("x") || Given("y") || action.ToLower() == "move"))
+                throw new ArgumentException("x and y are both needed: pixels of the game, from the bottom left. Nothing was sent.");
+            if (action.ToLower() == "scroll" && y == 0)
+                throw new ArgumentException("scroll needs y: 120 is one notch of the wheel, negative scrolls down. Nothing was sent.");
+            if (action.ToLower() != "release") GameInput.Require();
 
 #if UNITY_EDITOR_WIN
             switch (action.ToLower())
             {
                 case "move":
-                    SendMouseMove((int)x, (int)y);
-                    return Success($"Mouse moved by ({x}, {y})");
+                    if (relative)
+                    {
+                        SendMouseMove((int)x, (int)y);
+                        return Success($"Mouse moved by ({x}, {y})");
+                    }
+                    GameInput.MoveCursor(x, y);
+                    return Success($"Mouse moved to ({x}, {y})");
 
                 case "click":
                     GetMouseButtonFlags(button, out uint downFlag, out uint upFlag);
+                    if (hasPlace) GameInput.MoveCursor(x, y); else GameInput.RequireCursorOverGame();
                     SendMouseButton(downFlag);
                     UnityEditor.EditorApplication.delayCall += () => SendMouseButton(upFlag);
                     return Success($"Mouse {button} clicked");
 
                 case "press":
                     GetMouseButtonFlags(button, out uint df, out _);
+                    if (hasPlace) GameInput.MoveCursor(x, y); else GameInput.RequireCursorOverGame();
                     SendMouseButton(df);
                     return Success($"Mouse {button} pressed");
 
                 case "release":
                     GetMouseButtonFlags(button, out _, out uint uf);
-                    SendMouseButton(uf);
+                    try
+                    {
+                        if (hasPlace) { GameInput.Require(); GameInput.MoveCursor(x, y); }
+                    }
+                    finally { SendMouseButton(uf); }
                     return Success($"Mouse {button} released");
 
                 case "scroll":
+                    GameInput.RequireCursorOverGame();
                     SendMouseScroll((int)y);
                     return Success($"Mouse scrolled {y}");
 
@@ -252,34 +288,40 @@ namespace UnityMcpPro
             if (mouse == null)
                 throw new InvalidOperationException("No mouse device found.");
 
+            // A state holds everything about the mouse, so the position has to be in each one.
+            var place = mouse.position.ReadValue();
+            if (hasPlace)
+            {
+                GameInput.RequireInside(x, y);
+                place = new UnityEngine.Vector2(x, y);
+            }
             switch (action.ToLower())
             {
                 case "move":
-                    bool relative = p.ContainsKey("relative") && Convert.ToBoolean(p["relative"]);
                     var targetPos = relative
                         ? mouse.position.ReadValue() + new UnityEngine.Vector2(x, y)
                         : new UnityEngine.Vector2(x, y);
                     InputSystem.QueueStateEvent(mouse, new MouseState { position = targetPos });
-                    return Success($"Mouse moved to ({targetPos.x}, {targetPos.y})");
+                    return Queued($"Mouse moved to ({targetPos.x}, {targetPos.y})");
 
                 case "click":
                     var clickMask = GetMouseButtonMaskInputSystem(button);
-                    InputSystem.QueueStateEvent(mouse, new MouseState { buttons = clickMask });
+                    InputSystem.QueueStateEvent(mouse, new MouseState { position = place, buttons = clickMask });
                     UnityEditor.EditorApplication.delayCall += () =>
-                        InputSystem.QueueStateEvent(Mouse.current, new MouseState { buttons = 0 });
-                    return Success($"Mouse {button} clicked");
+                        InputSystem.QueueStateEvent(Mouse.current, new MouseState { position = place, buttons = 0 });
+                    return Queued($"Mouse {button} clicked");
 
                 case "press":
-                    InputSystem.QueueStateEvent(mouse, new MouseState { buttons = GetMouseButtonMaskInputSystem(button) });
-                    return Success($"Mouse {button} pressed");
+                    InputSystem.QueueStateEvent(mouse, new MouseState { position = place, buttons = GetMouseButtonMaskInputSystem(button) });
+                    return Queued($"Mouse {button} pressed");
 
                 case "release":
-                    InputSystem.QueueStateEvent(mouse, new MouseState { buttons = 0 });
+                    InputSystem.QueueStateEvent(mouse, new MouseState { position = place, buttons = 0 });
                     return Success($"Mouse {button} released");
 
                 case "scroll":
-                    InputSystem.QueueStateEvent(mouse, new MouseState { scroll = new UnityEngine.Vector2(0, y) });
-                    return Success($"Mouse scrolled {y}");
+                    InputSystem.QueueStateEvent(mouse, new MouseState { position = place, scroll = new UnityEngine.Vector2(0, y) });
+                    return Queued($"Mouse scrolled {y}");
 
                 default:
                     throw new ArgumentException($"Unknown action '{action}'.");
@@ -298,6 +340,7 @@ namespace UnityMcpPro
             float horizontal = GetFloatParam(p, "horizontal", 0);
             float vertical = GetFloatParam(p, "vertical", 0);
             float duration = GetFloatParam(p, "duration", 0.1f);
+            if (Math.Abs(horizontal) > 0.1f || Math.Abs(vertical) > 0.1f) GameInput.Require();
 
 #if UNITY_EDITOR_WIN
             var keysToPress = new List<(ushort vk, ushort scan)>();
@@ -478,6 +521,15 @@ namespace UnityMcpPro
         // =================================================================
         // Win32 SendInput helpers
         // =================================================================
+        private static void Send(INPUT input)
+        {
+            if (SendInput(1, new[] { input }, System.Runtime.InteropServices.Marshal.SizeOf<INPUT>()) == 0)
+                throw new InvalidOperationException("Windows refused the simulated input (is the screen locked?); nothing was sent.");
+        }
+
+        /// <summary>Without this flag Windows takes these for the keys of the number pad.</summary>
+        private static uint Extended(ushort vk) => (vk >= 0x25 && vk <= 0x28) || vk == 0x2E ? KEYEVENTF_EXTENDEDKEY : 0;
+
         private static void SendKeyDown(ushort vk, ushort scan)
         {
             var input = new INPUT
@@ -485,10 +537,10 @@ namespace UnityMcpPro
                 type = INPUT_KEYBOARD,
                 u = new INPUTUNION
                 {
-                    ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = KEYEVENTF_KEYDOWN, time = 0, dwExtraInfo = IntPtr.Zero }
+                    ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = KEYEVENTF_KEYDOWN | Extended(vk), time = 0, dwExtraInfo = IntPtr.Zero }
                 }
             };
-            SendInput(1, new[] { input }, System.Runtime.InteropServices.Marshal.SizeOf<INPUT>());
+            Send(input);
         }
 
         private static void SendKeyUp(ushort vk, ushort scan)
@@ -498,10 +550,10 @@ namespace UnityMcpPro
                 type = INPUT_KEYBOARD,
                 u = new INPUTUNION
                 {
-                    ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = KEYEVENTF_KEYUP, time = 0, dwExtraInfo = IntPtr.Zero }
+                    ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = KEYEVENTF_KEYUP | Extended(vk), time = 0, dwExtraInfo = IntPtr.Zero }
                 }
             };
-            SendInput(1, new[] { input }, System.Runtime.InteropServices.Marshal.SizeOf<INPUT>());
+            Send(input);
         }
 
         private static void SendMouseMove(int dx, int dy)
@@ -514,7 +566,7 @@ namespace UnityMcpPro
                     mi = new MOUSEINPUT { dx = dx, dy = dy, dwFlags = MOUSEEVENTF_MOVE, mouseData = 0, time = 0, dwExtraInfo = IntPtr.Zero }
                 }
             };
-            SendInput(1, new[] { input }, System.Runtime.InteropServices.Marshal.SizeOf<INPUT>());
+            Send(input);
         }
 
         private static void SendMouseButton(uint flags)
@@ -527,7 +579,7 @@ namespace UnityMcpPro
                     mi = new MOUSEINPUT { dx = 0, dy = 0, dwFlags = flags, mouseData = 0, time = 0, dwExtraInfo = IntPtr.Zero }
                 }
             };
-            SendInput(1, new[] { input }, System.Runtime.InteropServices.Marshal.SizeOf<INPUT>());
+            Send(input);
         }
 
         private static void SendMouseScroll(int amount)
@@ -540,7 +592,7 @@ namespace UnityMcpPro
                     mi = new MOUSEINPUT { dx = 0, dy = 0, dwFlags = MOUSEEVENTF_WHEEL, mouseData = (uint)amount, time = 0, dwExtraInfo = IntPtr.Zero }
                 }
             };
-            SendInput(1, new[] { input }, System.Runtime.InteropServices.Marshal.SizeOf<INPUT>());
+            Send(input);
         }
 
         private static void GetMouseButtonFlags(string button, out uint downFlag, out uint upFlag)
@@ -556,6 +608,14 @@ namespace UnityMcpPro
 #endif
 
 #if HAS_INPUT_SYSTEM && !UNITY_EDITOR_WIN
+        private static object Queued(string message)
+        {
+            var result = (Dictionary<string, object>)Success(message);
+            string warning = GameInput.BackgroundWarning();
+            if (warning != null) result["warning"] = warning;
+            return result;
+        }
+
         private static ushort GetMouseButtonMaskInputSystem(string button)
         {
             switch (button.ToLower())
@@ -794,11 +854,11 @@ namespace UnityMcpPro
             }
         }
 
-#if HAS_INPUT_SYSTEM && !UNITY_EDITOR_WIN
+#if HAS_INPUT_SYSTEM
         // =================================================================
         // Key name → Input System Key (Linux / macOS)
         // =================================================================
-        private static Key MapKeyNameToInputSystemKey(string name)
+        internal static Key MapKeyNameToInputSystemKey(string name)
         {
             switch (name.ToLower())
             {

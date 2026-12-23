@@ -407,59 +407,68 @@ namespace UnityMcpPro
             bool includeKeys = GetBoolParam(p, "include_keys", true);
             bool includeMouse = GetBoolParam(p, "include_mouse", true);
 
-            if (!EditorApplication.isPlaying)
-                throw new InvalidOperationException("Play mode is required for stress testing");
+            if (duration <= 0 || eventsPerSecond <= 0) throw new ArgumentException("duration and events_per_second must be more than 0");
+            if (!includeKeys && !includeMouse) throw new ArgumentException("include_keys and include_mouse are both false, so there is nothing to send");
+            if (_stressRunning) throw new InvalidOperationException("A stress test is already running");
+            GameInput.Require();
 
-            int totalEvents = 0;
+            float endTime = (float)EditorApplication.timeSinceStartup + duration;
+            float nextEvent = (float)EditorApplication.timeSinceStartup;
+            int sent = 0;
+            var errors = new List<object>();
             int errorCount = 0;
-            float startTime = (float)EditorApplication.timeSinceStartup;
-            float endTime = startTime + duration;
-            float eventInterval = 1f / eventsPerSecond;
-            float nextEvent = startTime;
-
             var rng = new System.Random();
             var keyNames = new[] { "W", "A", "S", "D", "Space", "E", "Q", "R", "F", "1", "2", "3" };
+            _stressRunning = true;
+            _stressTest = new Dictionary<string, object> { { "status", "running" }, { "duration", duration } };
 
-            EditorApplication.CallbackFunction stressCallback = null;
-            stressCallback = () =>
+            void OnLog(string message, string stack, LogType type)
             {
+                if (type != LogType.Error && type != LogType.Exception && type != LogType.Assert) return;
+                errorCount++;
+                if (errors.Count < 20) errors.Add(message);
+            }
+
+            EditorApplication.CallbackFunction step = null;
+            void Finish(string status, string message)
+            {
+                EditorApplication.update -= step;
+                Application.logMessageReceived -= OnLog;
+                _stressRunning = false;
+                _stressTest = new Dictionary<string, object>
+                {
+                    { "status", status }, { "duration", duration }, { "eventsSent", sent }, { "errorsLogged", errorCount }, { "errors", errors }
+                };
+                if (message != null) _stressTest["message"] = message;
+            }
+            step = () =>
+            {
+                if (!EditorApplication.isPlaying) { Finish("stopped_early", "Play Mode ended before the time was over."); return; }
                 float now = (float)EditorApplication.timeSinceStartup;
-                if (now >= endTime || !EditorApplication.isPlaying)
+                if (now >= endTime) { Finish("completed", null); return; }
+                if (now < nextEvent) return;
+                // One at a time: after a slow frame the missed ones are not sent in a heap.
+                nextEvent = Math.Max(nextEvent + 1f / eventsPerSecond, now);
+                try
                 {
-                    EditorApplication.update -= stressCallback;
-                    return;
-                }
-
-                while (now >= nextEvent && nextEvent < endTime)
-                {
-                    try
+                    if (includeKeys && (!includeMouse || rng.Next(2) == 0))
+                        InputCommands.SimulateKey(new Dictionary<string, object>
+                            { { "key", keyNames[rng.Next(keyNames.Length)] }, { "action", "tap" }, { "duration", 0.05 } });
+                    else
                     {
-                        if (includeKeys && includeMouse)
-                        {
-                            if (rng.Next(2) == 0)
-                                SimulateRandomKey(rng, keyNames);
-                            else
-                                SimulateRandomMouse(rng);
-                        }
-                        else if (includeKeys)
-                        {
-                            SimulateRandomKey(rng, keyNames);
-                        }
-                        else if (includeMouse)
-                        {
-                            SimulateRandomMouse(rng);
-                        }
-                        totalEvents++;
+                        // A game that locks the pointer gets movement, another one clicks anywhere in its picture.
+                        bool locked = Cursor.lockState == CursorLockMode.Locked;
+                        var size = GameInput.Size;
+                        InputCommands.SimulateMouse(locked
+                            ? new Dictionary<string, object> { { "action", "move" }, { "relative", true }, { "x", (double)rng.Next(-50, 50) }, { "y", (double)rng.Next(-50, 50) } }
+                            : new Dictionary<string, object> { { "action", "click" }, { "x", rng.NextDouble() * (size.x - 1) }, { "y", rng.NextDouble() * (size.y - 1) } });
                     }
-                    catch
-                    {
-                        errorCount++;
-                    }
-                    nextEvent += eventInterval;
+                    sent++;
                 }
+                catch (Exception ex) { Finish("stopped_early", ex.Message); }
             };
-
-            EditorApplication.update += stressCallback;
+            Application.logMessageReceived += OnLog;
+            EditorApplication.update += step;
 
             return new Dictionary<string, object>
             {
@@ -468,23 +477,14 @@ namespace UnityMcpPro
                 { "eventsPerSecond", eventsPerSecond },
                 { "includeKeys", includeKeys },
                 { "includeMouse", includeMouse },
-                { "message", $"Stress test running for {duration}s at {eventsPerSecond} events/s" }
+                { "sends_input", true },
+                { "message", $"Stress test running for {duration}s at up to {eventsPerSecond} events/s. Unity has to stay the active window. " +
+                    "Read the result under stress_test in get_test_report when the time is over." }
             };
         }
 
-        private static void SimulateRandomKey(System.Random rng, string[] keyNames)
-        {
-            // Simulate via Input class if available
-            string key = keyNames[rng.Next(keyNames.Length)];
-            Debug.Log($"[StressTest] Key: {key}");
-        }
-
-        private static void SimulateRandomMouse(System.Random rng)
-        {
-            int x = rng.Next(-50, 50);
-            int y = rng.Next(-50, 50);
-            Debug.Log($"[StressTest] Mouse: ({x},{y})");
-        }
+        private static bool _stressRunning;
+        private static Dictionary<string, object> _stressTest;
 
         private static object GetTestReport(Dictionary<string, object> p)
         {
@@ -507,6 +507,7 @@ namespace UnityMcpPro
                 { "failed", failed },
                 { "passRate", totalTests > 0 ? Math.Round((double)passed / totalTests * 100, 1) : 0 },
                 { "results", _testResults },
+                { "stress_test", _stressTest },
 #if HAS_TEST_FRAMEWORK
                 // Unity Test Runner (run_tests) results, separate from scenario assertions above
                 { "unity_test_run", UnityTestRunCollector.Instance.Summary() },

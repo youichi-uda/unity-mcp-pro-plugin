@@ -32,33 +32,40 @@ namespace UnityMcpPro
         {
             float duration = GetFloatParam(p, "duration", 10f);
             float warmUp = GetFloatParam(p, "warm_up", 2f);
-            _benchmarkName = GetStringParam(p, "name", $"benchmark_{DateTime.Now:yyyyMMdd_HHmmss}");
+            if (duration <= 0 || warmUp < 0) throw new ArgumentException("duration must be more than 0, and warm_up 0 or more");
+            string name = GetStringParam(p, "name");
+            if (string.IsNullOrEmpty(name)) name = $"benchmark_{DateTime.Now:yyyyMMdd_HHmmss}";
+
+            PlayRun.Start("benchmark", new Dictionary<string, object> { { "duration", duration }, { "warm_up", warmUp }, { "name", name } });
+            return new Dictionary<string, object>
+            {
+                { "status", "started" },
+                { "name", name },
+                { "warmUp", warmUp },
+                { "duration", duration },
+                { "survives_reload", true },
+                { "message", $"Benchmark '{name}' started ({warmUp}s warm-up + {duration}s measurement). Read it with get_benchmark_history." }
+            };
+        }
+
+        /// <summary>Called by PlayRun in Play Mode.</summary>
+        internal static void Begin(Dictionary<string, object> p)
+        {
+            float duration = GetFloatParam(p, "duration", 10f);
+            float warmUp = GetFloatParam(p, "warm_up", 2f);
+            _benchmarkName = GetStringParam(p, "name");
 
             _frameTimes = new List<float>();
             _memorySnapshots = new List<double>();
             _warmUpDone = false;
             _isRunning = true;
 
-            // Enter play mode if not already
-            if (!EditorApplication.isPlaying)
-            {
-                EditorApplication.isPlaying = true;
-            }
-
             _startTime = (float)EditorApplication.timeSinceStartup;
             _warmUpEnd = _startTime + warmUp;
             _endTime = _warmUpEnd + duration;
 
+            EditorApplication.update -= BenchmarkUpdate;
             EditorApplication.update += BenchmarkUpdate;
-
-            return new Dictionary<string, object>
-            {
-                { "status", "started" },
-                { "name", _benchmarkName },
-                { "warmUp", warmUp },
-                { "duration", duration },
-                { "message", $"Benchmark '{_benchmarkName}' started ({warmUp}s warm-up + {duration}s measurement)" }
-            };
         }
 
         private static void BenchmarkUpdate()
@@ -148,6 +155,11 @@ namespace UnityMcpPro
                 results["peakMemoryMB"] = Math.Round(_memorySnapshots.Max(), 2);
                 results["minMemoryMB"] = Math.Round(_memorySnapshots.Min(), 2);
             }
+
+            PlayRun.Finish("benchmark", results);
+
+            // One that was cut short doesn't replace an earlier result with the same name.
+            if (aborted && EditorPrefs.HasKey(BenchmarkPrefsPrefix + _benchmarkName)) return;
 
             // Save to EditorPrefs
             string json = JsonUtility.ToJson(new SerializableBenchmark(results));
@@ -239,12 +251,16 @@ namespace UnityMcpPro
                 }
             }
 
-            return new Dictionary<string, object>
+            var answer = new Dictionary<string, object>
             {
                 { "success", true },
                 { "count", benchmarks.Count },
                 { "benchmarks", benchmarks }
             };
+            string state = PlayRun.State("benchmark", out var last);
+            if (last != null) answer["last_run"] = last;
+            else if (state != "none") answer["message"] = PlayRun.Explain("benchmark", state);
+            return answer;
         }
 
         private static object CreateBenchmarkProfile(Dictionary<string, object> p)
@@ -329,7 +345,7 @@ namespace UnityMcpPro
                 foreach (var kvp in data)
                 {
                     if (kvp.Value is IEnumerable<object>) continue; // skip complex types
-                    parts.Add($"{kvp.Key}={kvp.Value}");
+                    parts.Add($"{kvp.Key}={Convert.ToString(kvp.Value, System.Globalization.CultureInfo.InvariantCulture)}");
                 }
                 jsonData = string.Join("\n", parts);
             }
