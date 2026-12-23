@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
@@ -167,7 +169,11 @@ namespace UnityMcpPro
             if (blendTree == null)
                 throw new ArgumentException($"BlendTree not found in state: {stateName}. Create one first with create_blend_tree.");
 
-            if (!string.IsNullOrEmpty(positionStr) && blendTree.blendType != BlendTreeType.Simple1D)
+            bool flat = blendTree.blendType != BlendTreeType.Simple1D;
+            if (flat && string.IsNullOrEmpty(positionStr))
+                throw new ArgumentException($"This blend tree is {blendTree.blendType}, so position ('x,y') is needed; nothing was added.");
+            RecordUndo(blendTree, "Add Blend Tree Motion");
+            if (flat)
             {
                 // 2D blend tree - parse position
                 var parts = positionStr.Split(',');
@@ -180,7 +186,11 @@ namespace UnityMcpPro
             }
             else
             {
+                // Otherwise Unity spreads the values evenly from 0 to 1.
+                blendTree.useAutomaticThresholds = false;
                 blendTree.AddChild(clip, threshold);
+                // Unity blends between neighbours, so the order matters.
+                blendTree.children = blendTree.children.OrderBy(c => c.threshold).ToArray();
             }
 
             EditorUtility.SetDirty(blendTree);
@@ -193,6 +203,9 @@ namespace UnityMcpPro
                 { "state", stateName },
                 { "clip", clip.name },
                 { "threshold", threshold },
+                { "motions", blendTree.children.Select(c => (object)((c.motion != null ? c.motion.name : "(none)") + " at " +
+                    (flat ? c.position.x.ToString(CultureInfo.InvariantCulture) + "," + c.position.y.ToString(CultureInfo.InvariantCulture)
+                        : c.threshold.ToString(CultureInfo.InvariantCulture)))).ToList() },
                 { "childCount", blendTree.children.Length }
             };
         }
@@ -312,9 +325,10 @@ namespace UnityMcpPro
             {
                 if (bodyPartMap.TryGetValue(kvp.Key, out var part))
                 {
-                    bool active = false;
+                    bool active;
                     if (kvp.Value is bool b) active = b;
-                    else if (kvp.Value != null) bool.TryParse(kvp.Value.ToString(), out active);
+                    else if (!bool.TryParse(kvp.Value?.ToString(), out active))
+                        throw new ArgumentException($"{kvp.Key} must be true or false. Nothing was created.");
 
                     mask.SetHumanoidBodyPartActive(part, active);
                     appliedParts.Add($"{kvp.Key}={active}");
@@ -328,12 +342,19 @@ namespace UnityMcpPro
             AssetDatabase.CreateAsset(mask, path);
             AssetDatabase.SaveAssets();
 
-            return new Dictionary<string, object>
+            var activeParts = new List<string>();
+            foreach (var kvp in bodyPartMap)
+                if (mask.GetHumanoidBodyPartActive(kvp.Value)) activeParts.Add(kvp.Key);
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "path", path },
-                { "bodyParts", appliedParts }
+                { "bodyParts", appliedParts },
+                { "activeParts", activeParts }
             };
+            if (activeParts.Count == bodyPartMap.Count)
+                result["warning"] = "Every body part is active, because parts that are not listed stay on. To limit the mask to some parts, pass false for all the others.";
+            return result;
         }
 
         private static object GetAnimatorInfo(Dictionary<string, object> p)

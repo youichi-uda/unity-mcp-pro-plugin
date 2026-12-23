@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
@@ -81,11 +83,29 @@ namespace UnityMcpPro
 
             float value = GetFloatParam(p, "value");
 
-            var binding = EditorCurveBinding.FloatCurve("", TypeParser.FindComponentType(componentType) ?? typeof(Transform), propertyPath);
+            var type = componentType == "GameObject" ? typeof(GameObject) : TypeParser.FindComponentType(componentType);
+            if (type == null)
+                throw new ArgumentException($"Component type not found: {componentType}. Nothing was changed.");
+            if (time < 0) throw new ArgumentException("time must be 0 or more");
+            if (typeof(Transform).IsAssignableFrom(type))
+            {
+                // The names Unity itself stores.
+                propertyPath = System.Text.RegularExpressions.Regex.Replace(propertyPath, @"^local(Position|Rotation|Scale)\.", "m_Local$1.");
+                propertyPath = System.Text.RegularExpressions.Regex.Replace(propertyPath, @"^localEulerAngles\.", "localEulerAnglesRaw.");
+            }
+            var binding = EditorCurveBinding.FloatCurve("", type, propertyPath);
             var existingCurve = AnimationUtility.GetEditorCurve(clip, binding);
             var curve = existingCurve ?? new AnimationCurve();
 
-            curve.AddKey(new Keyframe(time, value));
+            // AddKey does nothing when there is already a key at this time.
+            int at = Array.FindIndex(curve.keys, k => Mathf.Abs(k.time - time) < 0.0001f);
+            if (at < 0) curve.AddKey(new Keyframe(time, value));
+            else
+            {
+                var key = curve[at];
+                key.value = value;
+                curve.MoveKey(at, key);
+            }
             AnimationUtility.SetEditorCurve(clip, binding, curve);
 
             EditorUtility.SetDirty(clip);
@@ -98,6 +118,7 @@ namespace UnityMcpPro
                 { "property", propertyPath },
                 { "time", time },
                 { "value", value },
+                { "changedExistingKey", at >= 0 },
                 { "keyCount", curve.length }
             };
         }
@@ -161,6 +182,9 @@ namespace UnityMcpPro
 
             if (!path.EndsWith(".controller"))
                 path += ".controller";
+            string wantedDefault = GetStringParam(p, "default_state");
+            if (!string.IsNullOrEmpty(wantedDefault) && Array.IndexOf(GetStringListParam(p, "states") ?? new string[0], wantedDefault) < 0)
+                throw new ArgumentException($"default_state '{wantedDefault}' is not in states; nothing was created.");
             RefuseOverwrite(p, path);
 
             var dir = System.IO.Path.GetDirectoryName(path);
@@ -210,28 +234,46 @@ namespace UnityMcpPro
             if (controller == null)
                 throw new ArgumentException($"Animator controller not found at: {controllerPath}");
 
-            if (layer >= controller.layers.Length)
+            if (layer < 0 || layer >= controller.layers.Length)
                 throw new ArgumentException($"Layer {layer} does not exist");
 
-            var stateMachine = controller.layers[layer].stateMachine;
-            var state = stateMachine.AddState(stateName);
-
+            AnimationClip clip = null;
             if (!string.IsNullOrEmpty(clipPath))
             {
-                var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(clipPath);
-                if (clip != null)
-                    state.motion = clip;
+                clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(clipPath);
+                if (clip == null) throw new ArgumentException($"Animation clip not found at: {clipPath}. Nothing was changed.");
+            }
+
+            // AddState would make a second one with a number behind its name.
+            var stateMachine = controller.layers[layer].stateMachine;
+            AnimatorState state = null;
+            foreach (var child in stateMachine.states)
+                if (child.state.name == stateName) state = child.state;
+            bool existed = state != null;
+            if (!existed) state = stateMachine.AddState(stateName);
+            string before = state.motion != null ? state.motion.name : null;
+
+            if (clip != null)
+            {
+                RecordUndo(state, "Set Animator State Clip");
+                state.motion = clip;
+                EditorUtility.SetDirty(state);
             }
 
             AssetDatabase.SaveAssets();
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
-                { "state", stateName },
+                { "state", state.name },
+                { "created", !existed },
                 { "controller", controller.name },
                 { "hasClip", state.motion != null }
             };
+            if (existed)
+                result["message"] = clip == null ? $"State '{state.name}' was already there; nothing was changed."
+                    : $"State '{state.name}' was already there; its motion is now '{clip.name}'" + (before != null ? $" instead of '{before}'." : ".");
+            return result;
         }
 
         private static object AddAnimatorTransition(Dictionary<string, object> p)
@@ -254,6 +296,8 @@ namespace UnityMcpPro
             if (controller == null)
                 throw new ArgumentException($"Animator controller not found at: {controllerPath}");
 
+            if (layer < 0 || layer >= controller.layers.Length)
+                throw new ArgumentException($"Layer {layer} does not exist");
             var stateMachine = controller.layers[layer].stateMachine;
             AnimatorState srcState = null, dstState = null;
 
@@ -266,56 +310,89 @@ namespace UnityMcpPro
             if (srcState == null) throw new ArgumentException($"State not found: {fromState}");
             if (dstState == null) throw new ArgumentException($"State not found: {toState}");
 
-            var transition = srcState.AddTransition(dstState);
-            transition.hasExitTime = hasExitTime;
-
+            // All conditions are read before the transition is made.
+            var parsed = new List<AnimatorCondition>();
+            var warnings = new List<string>();
             var conditions = GetDictParam(p, "conditions");
             if (conditions != null)
-            {
                 foreach (var kvp in conditions)
                 {
-                    string paramName = kvp.Key;
-                    string condStr = kvp.Value?.ToString() ?? "";
-
-                    AnimatorConditionMode mode = AnimatorConditionMode.If;
-                    float threshold = 0;
-
-                    if (condStr.StartsWith(">"))
-                    {
-                        mode = AnimatorConditionMode.Greater;
-                        float.TryParse(condStr.Substring(1), out threshold);
-                    }
-                    else if (condStr.StartsWith("<"))
-                    {
-                        mode = AnimatorConditionMode.Less;
-                        float.TryParse(condStr.Substring(1), out threshold);
-                    }
-                    else if (condStr.Equals("true", StringComparison.OrdinalIgnoreCase))
-                    {
-                        mode = AnimatorConditionMode.If;
-                    }
-                    else if (condStr.Equals("false", StringComparison.OrdinalIgnoreCase))
-                    {
-                        mode = AnimatorConditionMode.IfNot;
-                    }
-                    else if (float.TryParse(condStr, out threshold))
-                    {
-                        mode = AnimatorConditionMode.Equals;
-                    }
-
-                    transition.AddCondition(mode, threshold, paramName);
+                    var parameter = Array.Find(controller.parameters, c => c.name == kvp.Key);
+                    if (parameter == null)
+                        throw new ArgumentException($"The controller has no parameter '{kvp.Key}'. Add it with set_animator_parameter first; no transition was made.");
+                    string text = Convert.ToString(kvp.Value, CultureInfo.InvariantCulture) ?? "";
+                    parsed.Add(ParseCondition(parameter.name, parameter.type, text, out string warning));
+                    if (warning != null) warnings.Add(warning);
                 }
-            }
+
+            var transition = srcState.AddTransition(dstState);
+            transition.hasExitTime = hasExitTime;
+            foreach (var condition in parsed)
+                transition.AddCondition(condition.mode, condition.threshold, condition.parameter);
 
             AssetDatabase.SaveAssets();
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "from", fromState },
                 { "to", toState },
-                { "hasExitTime", hasExitTime }
+                { "hasExitTime", hasExitTime },
+                { "conditions", transition.conditions.Select(c => (object)(c.mode == AnimatorConditionMode.If ? c.parameter
+                    : c.mode == AnimatorConditionMode.IfNot ? "not " + c.parameter
+                    : $"{c.parameter} {c.mode} {c.threshold.ToString(CultureInfo.InvariantCulture)}")).ToList() }
             };
+            if (warnings.Count > 0) result["warnings"] = warnings;
+            return result;
+        }
+
+        internal static AnimatorCondition ParseCondition(string name, AnimatorControllerParameterType type, string text, out string warning)
+        {
+            warning = null;
+            AnimatorCondition Make(AnimatorConditionMode mode, float threshold = 0)
+                => new AnimatorCondition { mode = mode, threshold = threshold, parameter = name };
+
+            text = text.Trim();
+            string op = new[] { ">=", "<=", "==", "!=", ">", "<", "=" }.FirstOrDefault(o => text.StartsWith(o)) ?? "";
+            string value = text.Substring(op.Length).Trim();
+
+            if (type == AnimatorControllerParameterType.Trigger)
+            {
+                if (value.Length == 0 && op.Length == 0 || op.Length == 0 && value.Equals("true", StringComparison.OrdinalIgnoreCase)) return Make(AnimatorConditionMode.If);
+                throw new ArgumentException($"'{name}' is a Trigger, so its condition can only be 'true', not '{text}'; no transition was made.");
+            }
+            if (type == AnimatorControllerParameterType.Bool)
+            {
+                bool wanted = true;
+                if ((value.Length > 0 && !bool.TryParse(value, out wanted)) || op.StartsWith(">") || op.StartsWith("<") || (value.Length == 0 && op.Length > 0))
+                    throw new ArgumentException($"'{name}' is a Bool, so its condition is 'true' or 'false', not '{text}'; no transition was made.");
+                return Make(wanted != (op == "!=") ? AnimatorConditionMode.If : AnimatorConditionMode.IfNot);
+            }
+
+            if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float number))
+                throw new ArgumentException($"Could not read the condition '{text}' of '{name}'. Use for example '>0.5', '<2'" +
+                    (type == AnimatorControllerParameterType.Int ? ", '>=1', '==2' or '!=3'" : "") + "; no transition was made.");
+
+            if (type == AnimatorControllerParameterType.Int)
+            {
+                if (number != Mathf.Floor(number))
+                    throw new ArgumentException($"'{name}' is an Int, so '{text}' needs a whole number; no transition was made.");
+                switch (op)
+                {
+                    case ">": return Make(AnimatorConditionMode.Greater, number);
+                    case "<": return Make(AnimatorConditionMode.Less, number);
+                    case ">=": return Make(AnimatorConditionMode.Greater, number - 1);
+                    case "<=": return Make(AnimatorConditionMode.Less, number + 1);
+                    case "!=": return Make(AnimatorConditionMode.NotEqual, number);
+                    default: return Make(AnimatorConditionMode.Equals, number);
+                }
+            }
+
+            if (op != ">" && op != "<" && op != ">=" && op != "<=")
+                throw new ArgumentException($"'{name}' is a Float, and Unity can only compare those with > and <, not '{text}'; no transition was made.");
+            if (op.Length == 2)
+                warning = $"Unity has no {op} for Float parameters; '{name}' uses {op[0]} {value}.";
+            return Make(op[0] == '>' ? AnimatorConditionMode.Greater : AnimatorConditionMode.Less, number);
         }
 
         private static object SetAnimatorParameter(Dictionary<string, object> p)
@@ -340,13 +417,29 @@ namespace UnityMcpPro
                 case "float": paramType = AnimatorControllerParameterType.Float; break;
                 case "int": paramType = AnimatorControllerParameterType.Int; break;
                 case "trigger": paramType = AnimatorControllerParameterType.Trigger; break;
-                case "bool":
-                default: paramType = AnimatorControllerParameterType.Bool; break;
+                case "bool": paramType = AnimatorControllerParameterType.Bool; break;
+                default: throw new ArgumentException($"Unknown type: {typeStr}. Use Bool, Float, Int or Trigger. Nothing was changed.");
             }
 
-            controller.AddParameter(paramName, paramType);
+            // AddParameter would make a second one with a number behind its name.
+            var existing = Array.Find(controller.parameters, c => c.name == paramName);
+            bool typeGiven = !string.IsNullOrEmpty(GetStringParam(p, "type"));
+            if (existing != null && !typeGiven) paramType = existing.type;
+            bool typeChanged = existing != null && existing.type != paramType;
+            bool hasDefault = p.TryGetValue("default_value", out var given) && given != null;
+            if (hasDefault && paramType == AnimatorControllerParameterType.Trigger)
+                throw new ArgumentException("A Trigger has no default value. Nothing was changed.");
 
-            if (p.ContainsKey("default_value"))
+            if (existing == null) controller.AddParameter(paramName, paramType);
+            else if (typeChanged)
+            {
+                var all = controller.parameters;
+                foreach (var one in all)
+                    if (one.name == paramName) one.type = paramType;
+                controller.parameters = all;
+            }
+
+            if (hasDefault)
             {
                 var parameters = controller.parameters;
                 for (int i = 0; i < parameters.Length; i++)
@@ -371,15 +464,20 @@ namespace UnityMcpPro
                 }
             }
 
+            EditorUtility.SetDirty(controller);
             AssetDatabase.SaveAssets();
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "controller", controller.name },
                 { "parameter", paramName },
+                { "created", existing == null },
                 { "type", paramType.ToString() }
             };
+            if (typeChanged)
+                result["warning"] = $"The type of '{paramName}' was changed. Transitions that use it keep their old conditions; check them.";
+            return result;
         }
     }
 }
