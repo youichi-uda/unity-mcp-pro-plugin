@@ -393,7 +393,11 @@ namespace UnityMcpPro
         private static string ResolveComponent(string name)
         {
             // Made by create_ecs_component a moment ago and not compiled yet.
-            if (_writtenComponents.TryGetValue(name, out var written) && File.Exists(written.file) && File.ReadAllText(written.file) == written.code) return name;
+            if (_writtenComponents.TryGetValue(name, out var written))
+            {
+                if (File.Exists(written.file) && File.ReadAllText(written.file) == written.code) return name;
+                throw new InvalidOperationException($"The script of '{name}' was changed after create_ecs_component wrote it; nothing was written. Wait until Unity has compiled it, then try again.");
+            }
 
             var interfaceType = Type.GetType("Unity.Entities.IComponentData, Unity.Entities");
             var named = new List<Type>();

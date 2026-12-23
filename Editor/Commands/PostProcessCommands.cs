@@ -222,9 +222,9 @@ namespace UnityMcpPro
                 // Reading `profile` makes the copy when the game has not made one: a change to the
                 // asset would stay after Play Mode and show in every volume that uses it.
                 if (copy == null) copy = (ScriptableObject)Member.Get(volume, "profile");
-                if (AssetDatabase.Contains(copy))
+                if (AssetDatabase.Contains(copy) || GetEffects(copy).Cast<UnityEngine.Object>().Any(o => o != null && AssetDatabase.Contains(o)))
                 {
-                    // The game put an asset there itself.
+                    // The game put an asset, or a copy that shares the asset's effects, there itself. Other volumes may use it too.
                     copy = UnityEngine.Object.Instantiate(copy);
                     Member.Set(volume, "profile", copy);
                 }
@@ -321,6 +321,11 @@ namespace UnityMcpPro
             foreach (var existing in GetEffects(profile))
                 if (existing as UnityEngine.Object != null && existing.GetType() == effectType)
                 {
+                    string profilePath = AssetDatabase.GetAssetPath(profile);
+                    string effectPath = AssetDatabase.GetAssetPath((ScriptableObject)existing);
+                    if (profilePath != "" && effectPath != "" && effectPath != profilePath)
+                        throw new InvalidOperationException($"{profilePath} uses the {effectType.Name} of {effectPath}, so a change would show there too; " +
+                            "nothing was changed. Make a new profile with create_volume_profile and assign it to the Volume.");
                     RecordUndo((ScriptableObject)existing, "Set Volume Effect");
                     return (ScriptableObject)existing;
                 }
