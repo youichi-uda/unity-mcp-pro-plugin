@@ -92,22 +92,20 @@ namespace UnityMcpPro
             string profilePath = GetStringParam(p, "profile_path");
 
             var volumeType = GetVolumeType();
-            var profileType = GetVolumeProfileType();
+            ScriptableObject profile = null;
+            if (!string.IsNullOrEmpty(profilePath))
+            {
+                profile = AssetDatabase.LoadAssetAtPath(profilePath, GetVolumeProfileType()) as ScriptableObject;
+                if (profile == null)
+                    throw new ArgumentException($"VolumeProfile not found at: {profilePath}");
+            }
 
             var go = new GameObject(name);
             Undo.RegisterCreatedObjectUndo(go, "MCP: Add Volume");
 
             var volume = go.AddComponent(volumeType);
-
-            // Set isGlobal
-            var isGlobalProp = volumeType.GetProperty("isGlobal", BindingFlags.Public | BindingFlags.Instance);
-            if (isGlobalProp != null)
-                isGlobalProp.SetValue(volume, isGlobal);
-
-            // Set priority
-            var priorityProp = volumeType.GetProperty("priority", BindingFlags.Public | BindingFlags.Instance);
-            if (priorityProp != null)
-                priorityProp.SetValue(volume, priority);
+            SetMember(volume, "isGlobal", isGlobal);
+            SetMember(volume, "priority", priority);
 
             // If not global, add a BoxCollider for the local volume bounds
             if (!isGlobal)
@@ -117,35 +115,21 @@ namespace UnityMcpPro
                 collider.size = new Vector3(10, 10, 10);
             }
 
-            // Set or create profile
-            var profilePropInfo = volumeType.GetProperty("profile", BindingFlags.Public | BindingFlags.Instance)
-                ?? volumeType.GetProperty("sharedProfile", BindingFlags.Public | BindingFlags.Instance);
-
-            if (!string.IsNullOrEmpty(profilePath))
-            {
-                var profile = AssetDatabase.LoadAssetAtPath(profilePath, profileType);
-                if (profile == null)
-                    throw new ArgumentException($"VolumeProfile not found at: {profilePath}");
-                if (profilePropInfo != null)
-                    profilePropInfo.SetValue(volume, profile);
-            }
-            else
-            {
-                // Create a new inline profile
-                var newProfile = ScriptableObject.CreateInstance(profileType);
-                (newProfile as UnityEngine.Object).name = name + " Profile";
-                if (profilePropInfo != null)
-                    profilePropInfo.SetValue(volume, newProfile);
-            }
+            // sharedProfile is the field the scene file keeps. `profile` is a copy that lives only
+            // in memory.
+            if (profile == null)
+                profile = SaveProfileFor(volume, ScriptableObject.CreateInstance(GetVolumeProfileType()));
+            SetMember(volume, "sharedProfile", profile);
 
             return new Dictionary<string, object>
             {
                 { "success", true },
                 { "name", go.name },
                 { "path", GetGameObjectPath(go) },
-                { "isGlobal", isGlobal },
-                { "priority", priority },
-                { "hasProfile", true }
+                { "isGlobal", GetMember(volume, "isGlobal") },
+                { "priority", GetMember(volume, "priority") },
+                { "hasProfile", true },
+                { "profilePath", AssetDatabase.GetAssetPath(profile) }
             };
         }
 
@@ -162,21 +146,7 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(effectName))
                 throw new ArgumentException("effect is required");
 
-            var go = FindGameObject(targetPath);
-            var volumeType = GetVolumeType();
-            var volume = go.GetComponent(volumeType);
-            if (volume == null)
-                throw new ArgumentException($"No Volume component found on {targetPath}");
-
-            // Get the profile
-            var profileProp = volumeType.GetProperty("profile", BindingFlags.Public | BindingFlags.Instance);
-            var profile = profileProp?.GetValue(volume);
-            if (profile == null)
-                throw new ArgumentException("Volume has no profile assigned. Use add_volume first.");
-
-            RecordUndo(profile as UnityEngine.Object, "Set Volume Effect");
-
-            // Find the effect type
+            var volume = FindVolume(targetPath);
             var effectType = FindVolumeComponentType(effectName);
             if (effectType == null)
                 throw new ArgumentException(
@@ -184,161 +154,256 @@ namespace UnityMcpPro
                     "Common effects: Bloom, Vignette, ColorAdjustments, DepthOfField, MotionBlur, ChromaticAberration, " +
                     "FilmGrain, LensDistortion, Tonemapping.");
 
-            // Check if effect already exists on the profile, if not add it
-            var profileType = profile.GetType();
-            var componentsField = profileType.GetField("components",
-                BindingFlags.Public | BindingFlags.Instance | BindingFlags.NonPublic);
+            var profile = GetEditableProfile(volume, out string note);
+            var effect = GetOrAddEffect(profile, effectType);
 
-            object effectInstance = null;
+            var values = new Dictionary<string, object>();
+            var failed = new Dictionary<string, object>();
+            SetVolumeParameters(effect, properties, "", values, failed);
+            SaveProfile(profile, effect);
 
-            // Try profile.Has<T>() and profile.Add<T>()
-            var hasMethod = profileType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                .FirstOrDefault(m => m.Name == "Has" && m.IsGenericMethod);
-            if (hasMethod != null)
-            {
-                var specificHas = hasMethod.MakeGenericMethod(effectType);
-                bool exists = (bool)specificHas.Invoke(profile, null);
-
-                if (!exists)
-                {
-                    var addMethod = profileType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                        .FirstOrDefault(m => m.Name == "Add" && m.IsGenericMethod);
-                    if (addMethod != null)
-                    {
-                        var specificAdd = addMethod.MakeGenericMethod(effectType);
-                        effectInstance = specificAdd.Invoke(profile, new object[] { false });
-                    }
-                }
-            }
-
-            // If Has/Add didn't work, try components list directly
-            if (effectInstance == null && componentsField != null)
-            {
-                var componentsList = componentsField.GetValue(profile) as System.Collections.IList;
-                if (componentsList != null)
-                {
-                    foreach (var comp in componentsList)
-                    {
-                        if (comp.GetType() == effectType)
-                        {
-                            effectInstance = comp;
-                            break;
-                        }
-                    }
-
-                    if (effectInstance == null)
-                    {
-                        effectInstance = ScriptableObject.CreateInstance(effectType);
-                        (effectInstance as UnityEngine.Object).hideFlags = HideFlags.HideInHierarchy | HideFlags.HideInInspector;
-                        // Set active
-                        var activeProp = effectType.GetProperty("active", BindingFlags.Public | BindingFlags.Instance);
-                        if (activeProp != null)
-                            activeProp.SetValue(effectInstance, true);
-                        componentsList.Add(effectInstance);
-                    }
-                }
-            }
-
-            // Try TryGet<T> as last resort
-            if (effectInstance == null)
-            {
-                var tryGetMethod = profileType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                    .FirstOrDefault(m => m.Name == "TryGet" && m.IsGenericMethod);
-                if (tryGetMethod != null)
-                {
-                    var specificTryGet = tryGetMethod.MakeGenericMethod(effectType);
-                    var outParams = new object[] { null };
-                    bool found = (bool)specificTryGet.Invoke(profile, outParams);
-                    if (found) effectInstance = outParams[0];
-                }
-            }
-
-            if (effectInstance == null)
-                throw new Exception($"Failed to add or find effect '{effectName}' on the Volume profile.");
-
-            // Set properties via reflection
-            var setProps = new List<string>();
-            if (properties != null)
-            {
-                foreach (var kvp in properties)
-                {
-                    try
-                    {
-                        SetVolumeParameter(effectInstance, kvp.Key, kvp.Value);
-                        setProps.Add(kvp.Key);
-                    }
-                    catch (Exception ex)
-                    {
-                        Debug.LogWarning($"[MCP] Could not set {effectName}.{kvp.Key}: {ex.Message}");
-                    }
-                }
-            }
-
-            EditorUtility.SetDirty(profile as UnityEngine.Object);
-
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
-                { "path", GetGameObjectPath(go) },
+                { "path", GetGameObjectPath(volume.gameObject) },
                 { "effect", effectName },
-                { "propertiesSet", setProps }
+                { "propertiesSet", values.Keys.ToList() },
+                { "values", values }
             };
+            DescribeProfile(result, profile, note, failed);
+            return result;
         }
 
-        private static void SetVolumeParameter(object effectInstance, string paramName, object value)
+        // --- Volume profiles ---
+
+        /// <summary>
+        /// Some members are fields in one version of the render pipeline and properties in
+        /// another. Never skips: a member that isn't there is an error.
+        /// </summary>
+        private static void SetMember(object target, string name, object value)
+        {
+            var type = target.GetType();
+            var property = type.GetProperty(name, BindingFlags.Public | BindingFlags.Instance);
+            if (property != null && property.CanWrite) { property.SetValue(target, value); return; }
+            var field = type.GetField(name, BindingFlags.Public | BindingFlags.Instance);
+            if (field == null) throw new MissingMemberException(type.Name, name);
+            field.SetValue(target, value);
+        }
+
+        private static object GetMember(object target, string name)
+        {
+            var type = target.GetType();
+            var property = type.GetProperty(name, BindingFlags.Public | BindingFlags.Instance);
+            if (property != null) return property.GetValue(target);
+            var field = type.GetField(name, BindingFlags.Public | BindingFlags.Instance);
+            if (field == null) throw new MissingMemberException(type.Name, name);
+            return field.GetValue(target);
+        }
+
+        private static Component FindVolume(string targetPath)
+        {
+            var volume = FindGameObject(targetPath).GetComponent(GetVolumeType());
+            if (volume == null)
+                throw new ArgumentException($"No Volume component found on {targetPath}");
+            return volume;
+        }
+
+        /// <summary>
+        /// The in-memory copy of the profile, or null when there is none. Reading
+        /// Volume.profile without this check would create the copy.
+        /// </summary>
+        private static ScriptableObject GetProfileCopy(Component volume)
+        {
+            var has = volume.GetType().GetMethod("HasInstantiatedProfile", Type.EmptyTypes);
+            if (has == null) throw new MissingMethodException(volume.GetType().Name, "HasInstantiatedProfile");
+            return (bool)has.Invoke(volume, null) ? GetMember(volume, "profile") as ScriptableObject : null;
+        }
+
+        /// <summary>
+        /// The profile that an edit must go to so that it shows and stays: the asset, or in
+        /// Play Mode the running game's own copy when it has made one.
+        /// </summary>
+        private static ScriptableObject GetEditableProfile(Component volume, out string note)
+        {
+            note = null;
+            var shared = GetMember(volume, "sharedProfile") as ScriptableObject;
+            var copy = GetProfileCopy(volume);
+
+            if (copy != null && Application.isPlaying)
+            {
+                note = "The running game uses its own copy of the profile, so only that copy was changed. " + CommandRouter.PlayModeWarning;
+                return copy;
+            }
+
+            if (shared == null)
+            {
+                // A Volume without a profile, or one from 1.5.2 and older whose profile was never saved.
+                shared = SaveProfileFor(volume, copy != null ? copy : ScriptableObject.CreateInstance(GetVolumeProfileType()));
+                RecordUndo(volume, "Assign Volume Profile");
+                SetMember(volume, "sharedProfile", shared);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(volume);
+                EditorUtility.SetDirty(volume);
+                note = "The Volume had no saved profile; one was created and assigned.";
+            }
+            else if (copy != null)
+            {
+                note = "The Volume was showing an unsaved copy of its profile; it now shows the profile asset.";
+            }
+            if (copy != null) SetMember(volume, "profile", null);
+
+            string path = AssetDatabase.GetAssetPath(shared);
+            if (!string.IsNullOrEmpty(path) && !AssetDatabase.IsOpenForEdit(shared))
+                throw new InvalidOperationException(
+                    $"The profile {path} is read-only. Make one with create_volume_profile and assign it to the Volume first.");
+            return shared;
+        }
+
+        /// <summary>Where Unity's own "New" button on a Volume puts it: a folder next to the scene.</summary>
+        private static ScriptableObject SaveProfileFor(Component volume, ScriptableObject profile)
+        {
+            string scenePath = volume.gameObject.scene.path;
+            string folder = string.IsNullOrEmpty(scenePath) || !scenePath.StartsWith("Assets/")
+                ? "Assets"
+                : scenePath.Substring(0, scenePath.Length - ".unity".Length) + "_Profiles";
+            EnsureAssetFolder(folder);
+
+            string fileName = volume.gameObject.name;
+            foreach (char c in System.IO.Path.GetInvalidFileNameChars()) fileName = fileName.Replace(c, '_');
+            CreateProfileAsset(profile, AssetDatabase.GenerateUniqueAssetPath($"{folder}/{fileName} Profile.asset"));
+            return profile;
+        }
+
+        private static void CreateProfileAsset(ScriptableObject profile, string path)
+        {
+            AssetDatabase.CreateAsset(profile, path);
+            if (AssetDatabase.GetAssetPath(profile) != path)
+                throw new InvalidOperationException($"Unity could not create {path} (see the console)");
+            // The effects are objects of their own: outside the file they are gone after a restart.
+            foreach (var effect in GetEffects(profile).Cast<UnityEngine.Object>())
+                if (effect != null && !AssetDatabase.Contains(effect))
+                    AssetDatabase.AddObjectToAsset(effect, profile);
+            EditorUtility.SetDirty(profile);
+            AssetDatabase.SaveAssets();
+        }
+
+        private static void EnsureAssetFolder(string folder)
+        {
+            string[] parts = folder.Replace("\\", "/").Split('/');
+            string current = parts[0];
+            for (int i = 1; i < parts.Length; i++)
+            {
+                string next = current + "/" + parts[i];
+                if (!AssetDatabase.IsValidFolder(next)) AssetDatabase.CreateFolder(current, parts[i]);
+                current = next;
+            }
+        }
+
+        private static System.Collections.IList GetEffects(ScriptableObject profile)
+            => (System.Collections.IList)GetMember(profile, "components");
+
+        /// <summary>The effect of exactly this type, added (and put in the asset file) when missing.</summary>
+        private static ScriptableObject GetOrAddEffect(ScriptableObject profile, Type effectType)
+        {
+            foreach (var existing in GetEffects(profile))
+                if (existing as UnityEngine.Object != null && existing.GetType() == effectType)
+                {
+                    RecordUndo((ScriptableObject)existing, "Set Volume Effect");
+                    return (ScriptableObject)existing;
+                }
+
+            RecordUndo(profile, "Add Volume Effect");
+            var effect = AddEffect(profile, effectType);
+            Undo.RegisterCreatedObjectUndo(effect, "MCP: Add Volume Effect");
+            if (AssetDatabase.Contains(profile)) AssetDatabase.AddObjectToAsset(effect, profile);
+            return effect;
+        }
+
+        private static ScriptableObject AddEffect(ScriptableObject profile, Type effectType)
+        {
+            var add = profile.GetType().GetMethod("Add", new[] { typeof(Type), typeof(bool) });
+            if (add == null) throw new MissingMethodException(profile.GetType().Name, "Add");
+            try { return (ScriptableObject)add.Invoke(profile, new object[] { effectType, false }); }
+            catch (TargetInvocationException ex) { throw new InvalidOperationException(ex.InnerException.Message, ex.InnerException); }
+        }
+
+        private static void SaveProfile(ScriptableObject profile, params ScriptableObject[] effects)
+        {
+            foreach (var effect in effects) EditorUtility.SetDirty(effect);
+            EditorUtility.SetDirty(profile);
+            if (AssetDatabase.Contains(profile)) AssetDatabase.SaveAssets();
+        }
+
+        private static void DescribeProfile(Dictionary<string, object> result, ScriptableObject profile, string note,
+            Dictionary<string, object> failed)
+        {
+            string path = AssetDatabase.GetAssetPath(profile);
+            if (!string.IsNullOrEmpty(path)) result["profilePath"] = path;
+
+            var warnings = new List<string>();
+            if (note != null) warnings.Add(note);
+            if (failed.Count > 0)
+            {
+                result["properties_failed"] = failed;
+                warnings.Add($"Not set: {string.Join(", ", failed.Keys)}.");
+            }
+            if (warnings.Count > 0) result["warning"] = string.Join(" ", warnings);
+        }
+
+        /// <summary>
+        /// Fills `values` with what the effect holds afterwards (Unity limits some parameters to
+        /// a range) and `failed` with the reasons.
+        /// </summary>
+        private static void SetVolumeParameters(object effect, Dictionary<string, object> properties, string prefix,
+            Dictionary<string, object> values, Dictionary<string, object> failed)
+        {
+            if (properties == null) return;
+            foreach (var kvp in properties)
+            {
+                try { values[prefix + kvp.Key] = SetVolumeParameter(effect, kvp.Key, kvp.Value); }
+                catch (Exception ex) { failed[prefix + kvp.Key] = (ex.InnerException ?? ex).Message; }
+            }
+        }
+
+        private static object SetVolumeParameter(object effectInstance, string paramName, object value)
         {
             var effectType = effectInstance.GetType();
 
             // Volume parameters are VolumeParameter<T> fields
-            var field = effectType.GetField(paramName,
-                BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+            var fields = effectType.GetFields(BindingFlags.Public | BindingFlags.Instance);
+            var field = fields.FirstOrDefault(f => f.Name == paramName)
+                ?? fields.FirstOrDefault(f => f.Name.Equals(paramName, StringComparison.OrdinalIgnoreCase));
+            var paramObj = field?.GetValue(effectInstance);
+            var valueProp = paramObj?.GetType().GetProperty("value", BindingFlags.Public | BindingFlags.Instance);
+            var overrideStateProp = paramObj?.GetType().GetProperty("overrideState", BindingFlags.Public | BindingFlags.Instance);
+            if (valueProp == null || overrideStateProp == null)
+                throw new ArgumentException($"{effectType.Name} has no parameter '{paramName}'. It has: " +
+                    string.Join(", ", fields.Where(f => f.FieldType.GetProperty("overrideState") != null).Select(f => f.Name)));
 
-            if (field == null)
-            {
-                // Try with common property naming conventions
-                var candidates = effectType.GetFields(BindingFlags.Public | BindingFlags.Instance);
-                field = candidates.FirstOrDefault(f =>
-                    f.Name.Equals(paramName, StringComparison.OrdinalIgnoreCase));
-            }
+            valueProp.SetValue(paramObj, ConvertParameterValue(value, valueProp.PropertyType));
+            // Without the override the value is stored but not used.
+            overrideStateProp.SetValue(paramObj, true);
 
-            if (field == null)
-                throw new ArgumentException($"Parameter '{paramName}' not found on effect");
-
-            var paramObj = field.GetValue(effectInstance);
-            if (paramObj == null)
-                throw new ArgumentException($"Parameter '{paramName}' is null");
-
-            var paramType = paramObj.GetType();
-
-            // Set the override state to true
-            var overrideStateProp = paramType.GetProperty("overrideState",
-                BindingFlags.Public | BindingFlags.Instance);
-            if (overrideStateProp != null)
-                overrideStateProp.SetValue(paramObj, true);
-
-            // Set the value
-            var valueProp = paramType.GetProperty("value",
-                BindingFlags.Public | BindingFlags.Instance);
-            if (valueProp == null)
-                throw new ArgumentException($"Cannot set value on parameter '{paramName}'");
-
-            var targetType = valueProp.PropertyType;
-            object convertedValue = ConvertParameterValue(value, targetType);
-            valueProp.SetValue(paramObj, convertedValue);
+            var now = valueProp.GetValue(paramObj);
+            return now == null || now is float || now is int || now is bool ? now : now.ToString();
         }
 
         private static object ConvertParameterValue(object value, Type targetType)
         {
-            if (value == null) return null;
+            if (value == null)
+            {
+                if (targetType.IsValueType) throw new ArgumentException("needs a value, not null");
+                return null;
+            }
 
-            string strVal = value.ToString();
+            var invariant = System.Globalization.CultureInfo.InvariantCulture;
+            string strVal = Convert.ToString(value, invariant);
 
             if (targetType == typeof(float))
-                return Convert.ToSingle(value);
+                return Convert.ToSingle(value, invariant);
             if (targetType == typeof(int))
-                return Convert.ToInt32(value);
+                return Convert.ToInt32(value, invariant);
             if (targetType == typeof(bool))
-                return Convert.ToBoolean(value);
+                return Convert.ToBoolean(value, invariant);
             if (targetType == typeof(Color))
                 return TypeParser.ParseColor(strVal);
             if (targetType == typeof(Vector2))
@@ -348,20 +413,26 @@ namespace UnityMcpPro
             if (targetType == typeof(Vector4))
                 return TypeParser.ParseVector4(strVal);
 
-            // Handle enums
             if (targetType.IsEnum)
             {
-                if (Enum.TryParse(targetType, strVal, true, out var enumVal))
-                    return enumVal;
-                if (int.TryParse(strVal, out int enumInt))
-                    return Enum.ToObject(targetType, enumInt);
+                try
+                {
+                    var parsed = Enum.Parse(targetType, strVal, true);
+                    if (Enum.IsDefined(targetType, parsed) || targetType.IsDefined(typeof(FlagsAttribute), false)) return parsed;
+                }
+                catch (ArgumentException) { }
+                throw new ArgumentException($"'{strVal}' is not one of: {string.Join(", ", Enum.GetNames(targetType))}");
             }
 
-            // Try generic conversion
-            try { return Convert.ChangeType(value, targetType); }
-            catch { }
+            if (typeof(UnityEngine.Object).IsAssignableFrom(targetType))
+            {
+                var asset = AssetDatabase.LoadAssetAtPath(strVal, targetType);
+                if (asset == null) throw new ArgumentException($"No {targetType.Name} asset at '{strVal}'");
+                return asset;
+            }
 
-            return value;
+            try { return Convert.ChangeType(value, targetType, invariant); }
+            catch (Exception) { throw new ArgumentException($"Can't make a {targetType.Name} from '{strVal}'"); }
         }
 
         private static object GetVolumeInfo(Dictionary<string, object> p)
@@ -393,21 +464,15 @@ namespace UnityMcpPro
                         { "enabled", (vol as Behaviour)?.enabled ?? false }
                     };
 
-                    var isGlobalProp = volumeType.GetProperty("isGlobal", BindingFlags.Public | BindingFlags.Instance);
-                    if (isGlobalProp != null)
-                        info["isGlobal"] = isGlobalProp.GetValue(vol);
+                    info["isGlobal"] = GetMember(vol, "isGlobal");
 
-                    var priorityProp = volumeType.GetProperty("priority", BindingFlags.Public | BindingFlags.Instance);
-                    if (priorityProp != null)
-                        info["priority"] = priorityProp.GetValue(vol);
+                    info["priority"] = GetMember(vol, "priority");
+                    info["weight"] = GetMember(vol, "weight");
 
-                    var weightProp = volumeType.GetProperty("weight", BindingFlags.Public | BindingFlags.Instance);
-                    if (weightProp != null)
-                        info["weight"] = weightProp.GetValue(vol);
-
-                    // Get profile and its effects
-                    var profileProp = volumeType.GetProperty("profile", BindingFlags.Public | BindingFlags.Instance);
-                    var profile = profileProp?.GetValue(vol);
+                    // What the Volume shows now: its in-memory copy when there is one, else the asset.
+                    var copy = GetProfileCopy(vol);
+                    var profile = copy != null ? copy : GetMember(vol, "sharedProfile") as ScriptableObject;
+                    info["profileSaved"] = copy == null && profile != null;
 
                     if (profile != null)
                     {
@@ -464,7 +529,8 @@ namespace UnityMcpPro
                             }
                         }
 
-                        info["profileName"] = (profile as UnityEngine.Object)?.name ?? "inline";
+                        info["profileName"] = profile.name;
+                        info["profilePath"] = AssetDatabase.GetAssetPath(profile);
                         info["effects"] = effects;
                     }
                     else
@@ -497,65 +563,26 @@ namespace UnityMcpPro
                 throw new ArgumentException("path is required (e.g. 'Assets/Settings/MyProfile.asset')");
             RefuseOverwrite(p, path);
 
-            var profileType = GetVolumeProfileType();
-            var profile = ScriptableObject.CreateInstance(profileType);
+            var effectTypes = (effectNames ?? new string[0])
+                .Select(n => new KeyValuePair<string, Type>(n, FindVolumeComponentType(n))).ToList();
+            var unknown = effectTypes.Where(e => e.Value == null).Select(e => e.Key).ToList();
+            if (unknown.Count > 0)
+                throw new ArgumentException(
+                    $"Effect type(s) not found: {string.Join(", ", unknown)}; nothing was created. Available effects depend on your render pipeline (URP/HDRP).");
 
-            // Add requested effects
-            var addedEffects = new List<string>();
-            if (effectNames != null)
-            {
-                foreach (var effectName in effectNames)
-                {
-                    var effectType = FindVolumeComponentType(effectName);
-                    if (effectType == null)
-                    {
-                        Debug.LogWarning($"[MCP] Effect type '{effectName}' not found, skipping.");
-                        continue;
-                    }
+            var profile = ScriptableObject.CreateInstance(GetVolumeProfileType());
+            foreach (var type in effectTypes.Select(e => e.Value).Distinct())
+                AddEffect(profile, type);
 
-                    try
-                    {
-                        // Use profile.Add<T>()
-                        var addMethod = profileType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                            .FirstOrDefault(m => m.Name == "Add" && m.IsGenericMethod);
-
-                        if (addMethod != null)
-                        {
-                            var specificAdd = addMethod.MakeGenericMethod(effectType);
-                            specificAdd.Invoke(profile, new object[] { false });
-                            addedEffects.Add(effectName);
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Debug.LogWarning($"[MCP] Failed to add effect '{effectName}': {ex.Message}");
-                    }
-                }
-            }
-
-            // Ensure directory exists
             string dir = System.IO.Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(dir) && !AssetDatabase.IsValidFolder(dir))
-            {
-                string[] parts = dir.Replace("\\", "/").Split('/');
-                string current = parts[0];
-                for (int i = 1; i < parts.Length; i++)
-                {
-                    string next = current + "/" + parts[i];
-                    if (!AssetDatabase.IsValidFolder(next))
-                        AssetDatabase.CreateFolder(current, parts[i]);
-                    current = next;
-                }
-            }
-
-            AssetDatabase.CreateAsset(profile, path);
-            AssetDatabase.SaveAssets();
+            if (!string.IsNullOrEmpty(dir)) EnsureAssetFolder(dir);
+            CreateProfileAsset(profile, path);
 
             return new Dictionary<string, object>
             {
                 { "success", true },
                 { "path", path },
-                { "addedEffects", addedEffects }
+                { "addedEffects", GetEffects(profile).Cast<object>().Select(e => e.GetType().Name).ToList() }
             };
         }
 
@@ -571,96 +598,40 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(presetName))
                 throw new ArgumentException("preset is required");
 
-            var go = FindGameObject(targetPath);
-            var volumeType = GetVolumeType();
-            var volume = go.GetComponent(volumeType);
-            if (volume == null)
-                throw new ArgumentException($"No Volume component found on {targetPath}");
-
-            // Get or create profile
-            var profileProp = volumeType.GetProperty("profile", BindingFlags.Public | BindingFlags.Instance);
-            var profile = profileProp?.GetValue(volume);
-            if (profile == null)
-            {
-                var profileType = GetVolumeProfileType();
-                profile = ScriptableObject.CreateInstance(profileType);
-                (profile as UnityEngine.Object).name = presetName + " Profile";
-                profileProp?.SetValue(volume, profile);
-            }
-
-            RecordUndo(profile as UnityEngine.Object, "Apply Visual Preset");
-
             var preset = GetPresetDefinition(presetName);
-            var appliedEffects = new List<string>();
+            var volume = FindVolume(targetPath);
+            var profile = GetEditableProfile(volume, out string note);
 
+            var applied = new List<ScriptableObject>();
+            var values = new Dictionary<string, object>();
+            var failed = new Dictionary<string, object>();
             foreach (var effectDef in preset)
             {
-                string effectName = effectDef.Key;
-                var effectType = FindVolumeComponentType(effectName);
+                var effectType = FindVolumeComponentType(effectDef.Key);
                 if (effectType == null)
                 {
-                    Debug.LogWarning($"[MCP] Preset effect '{effectName}' not found in render pipeline, skipping.");
+                    failed[effectDef.Key] = "This render pipeline has no such effect";
                     continue;
                 }
-
-                // Add or get effect on profile
-                object effectInstance = null;
-
-                var profileType = profile.GetType();
-                var addMethod = profileType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                    .FirstOrDefault(m => m.Name == "Add" && m.IsGenericMethod);
-                var tryGetMethod = profileType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                    .FirstOrDefault(m => m.Name == "TryGet" && m.IsGenericMethod);
-
-                // Try to get existing
-                if (tryGetMethod != null)
-                {
-                    var specificTryGet = tryGetMethod.MakeGenericMethod(effectType);
-                    var outParams = new object[] { null };
-                    bool found = (bool)specificTryGet.Invoke(profile, outParams);
-                    if (found) effectInstance = outParams[0];
-                }
-
-                // Add if not found
-                if (effectInstance == null && addMethod != null)
-                {
-                    var specificAdd = addMethod.MakeGenericMethod(effectType);
-                    effectInstance = specificAdd.Invoke(profile, new object[] { false });
-                }
-
-                if (effectInstance == null) continue;
-
-                // Set active
-                var activeProp = effectInstance.GetType().GetProperty("active",
-                    BindingFlags.Public | BindingFlags.Instance);
-                if (activeProp != null)
-                    activeProp.SetValue(effectInstance, true);
-
-                // Apply properties
-                foreach (var prop in effectDef.Value)
-                {
-                    try
-                    {
-                        SetVolumeParameter(effectInstance, prop.Key, prop.Value);
-                    }
-                    catch (Exception ex)
-                    {
-                        Debug.LogWarning($"[MCP] Could not set {effectName}.{prop.Key}: {ex.Message}");
-                    }
-                }
-
-                appliedEffects.Add(effectName);
+                var effect = GetOrAddEffect(profile, effectType);
+                SetMember(effect, "active", true);
+                SetVolumeParameters(effect, effectDef.Value, effectDef.Key + ".", values, failed);
+                applied.Add(effect);
             }
+            if (applied.Count == 0)
+                throw new InvalidOperationException($"None of the effects of '{presetName}' exist in this render pipeline");
+            SaveProfile(profile, applied.ToArray());
 
-            EditorUtility.SetDirty(profile as UnityEngine.Object);
-
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
-                { "path", GetGameObjectPath(go) },
+                { "path", GetGameObjectPath(volume.gameObject) },
                 { "preset", presetName },
-                { "appliedEffects", appliedEffects }
+                { "appliedEffects", applied.Select(e => e.GetType().Name).ToList() },
+                { "values", values }
             };
+            DescribeProfile(result, profile, note, failed);
+            return result;
         }
 
         private static Dictionary<string, Dictionary<string, object>> GetPresetDefinition(string presetName)
