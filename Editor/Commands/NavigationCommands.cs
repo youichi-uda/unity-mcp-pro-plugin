@@ -141,26 +141,27 @@ namespace UnityMcpPro
                 throw new ArgumentException("game_object_path is required");
 
             var go = FindGameObject(goPath);
+            string shapeStr = GetStringParam(p, "shape");
+            var shape = NavMeshObstacleShape.Capsule;
+            if (!string.IsNullOrEmpty(shapeStr) && !Enum.TryParse(shapeStr, true, out shape))
+                throw new ArgumentException($"Unknown shape: {shapeStr}. Use Capsule or Box. Nothing was changed.");
+            string sizeStr = GetStringParam(p, "size");
+            var size = string.IsNullOrEmpty(sizeStr) ? Vector3.one : TypeParser.ParseVector3(sizeStr);
+
             var obstacle = go.GetComponent<NavMeshObstacle>();
             if (obstacle == null)
                 obstacle = Undo.AddComponent<NavMeshObstacle>(go);
             else
                 RecordUndo(obstacle, "Setup NavMeshObstacle");
 
-            string shapeStr = GetStringParam(p, "shape");
             if (!string.IsNullOrEmpty(shapeStr))
-            {
-                if (!Enum.TryParse<NavMeshObstacleShape>(shapeStr, true, out var shape))
-                    throw new ArgumentException($"Unknown shape: {shapeStr}. Use Capsule or Box.");
                 obstacle.shape = shape;
-            }
 
             if (p.ContainsKey("carve"))
                 obstacle.carving = GetBoolParam(p, "carve");
 
-            string sizeStr = GetStringParam(p, "size");
             if (!string.IsNullOrEmpty(sizeStr))
-                obstacle.size = TypeParser.ParseVector3(sizeStr);
+                obstacle.size = size;
 
             return new Dictionary<string, object>
             {

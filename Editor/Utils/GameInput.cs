@@ -66,6 +66,15 @@ namespace UnityMcpPro
         [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT point);
         [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(POINT point);
+        [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+        private const uint GA_ROOT = 2;
+
+        /// <summary>The window of the Game view, which has the focus, and not one that floats over it.</summary>
+        private static bool IsInFrontWindow(POINT point)
+        {
+            var window = WindowFromPoint(point);
+            return OwnsWindow(window) && GetAncestor(window, GA_ROOT) == GetAncestor(GetForegroundWindow(), GA_ROOT);
+        }
 
         private static bool OwnsWindow(IntPtr window)
         {
@@ -74,17 +83,24 @@ namespace UnityMcpPro
             return process == (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
         }
 
-        /// <summary>Where the game's picture is on the screen, in pixels from the top left. Null when this Unity version doesn't tell.</summary>
-        private static Rect? OnScreen()
+        /// <summary>
+        /// Where the game's picture is on the screen, in pixels from the top left. It can be larger than the
+        /// part of the view that shows it (visible). False when this Unity version doesn't tell.
+        /// </summary>
+        private static bool OnScreen(out Rect picture, out Rect visible)
         {
+            picture = visible = default;
             var view = FindView();
-            if (view == null) return null;
+            if (view == null) return false;
             var parent = typeof(EditorWindow).GetField("m_Parent", Any)?.GetValue(view);
             var origin = parent?.GetType().GetProperty("screenPosition", Any)?.GetValue(parent);
             var target = view.GetType().GetProperty("targetInParent", Any)?.GetValue(view);
-            if (!(origin is Rect o) || !(target is Rect t) || t.width <= 0 || t.height <= 0) return null;
+            var area = view.GetType().GetProperty("viewInParent", Any)?.GetValue(view);
+            if (!(origin is Rect o) || !(target is Rect t) || !(area is Rect a) || t.width <= 0 || t.height <= 0) return false;
             float scale = EditorGUIUtility.pixelsPerPoint;
-            return new Rect((o.position + t.position) * scale, t.size * scale);
+            picture = new Rect((o.position + t.position) * scale, t.size * scale);
+            visible = new Rect((o.position + a.position) * scale, a.size * scale);
+            return true;
         }
 
         public static void MoveCursor(float x, float y)
@@ -92,7 +108,7 @@ namespace UnityMcpPro
             RequireInside(x, y);
             if (Cursor.lockState == CursorLockMode.Locked)
                 throw new InvalidOperationException("The game has locked the mouse pointer, so it has no position. Use action 'move' with relative: true.");
-            var picture = OnScreen() ?? throw new InvalidOperationException(
+            if (!OnScreen(out var picture, out var visible)) throw new InvalidOperationException(
                 "The place of the Game view on the screen could not be found, so the mouse was not moved. Dock the Game view (not the simulator), or use relative: true.");
             var size = Size;
             var target = new POINT
@@ -100,8 +116,10 @@ namespace UnityMcpPro
                 x = Mathf.FloorToInt(picture.x + Mathf.Min(x, size.x - 1) / size.x * picture.width),
                 y = Mathf.FloorToInt(picture.y + (1f - Mathf.Max(y, 1) / size.y) * picture.height)
             };
-            if (!OwnsWindow(WindowFromPoint(target)))
-                throw new InvalidOperationException($"({x}, {y}) of the game is covered by another program or outside the screen; nothing was sent.");
+            if (!visible.Contains(new Vector2(target.x, target.y)))
+                throw new InvalidOperationException($"({x}, {y}) of the game is outside the visible part of the Game view; nothing was sent. Set its Scale slider back to the smallest value.");
+            if (!IsInFrontWindow(target))
+                throw new InvalidOperationException($"({x}, {y}) of the game is covered by another window or outside the screen; nothing was sent.");
             if (!SetCursorPos(target.x, target.y))
                 throw new InvalidOperationException("Windows refused to move the mouse pointer; nothing was sent.");
         }
@@ -110,8 +128,8 @@ namespace UnityMcpPro
         public static void RequireCursorOverGame()
         {
             if (Cursor.lockState == CursorLockMode.Locked) return;
-            var picture = OnScreen();
-            if (!GetCursorPos(out var at) || !OwnsWindow(WindowFromPoint(at)) || (picture.HasValue && !picture.Value.Contains(new Vector2(at.x, at.y))))
+            if (!GetCursorPos(out var at) || !IsInFrontWindow(at) || !OnScreen(out var picture, out var visible) ||
+                !picture.Contains(new Vector2(at.x, at.y)) || !visible.Contains(new Vector2(at.x, at.y)))
                 throw new InvalidOperationException("The mouse pointer is not over the game, so nothing was sent. Pass x and y (pixels of the game, from the bottom left).");
         }
 #endif

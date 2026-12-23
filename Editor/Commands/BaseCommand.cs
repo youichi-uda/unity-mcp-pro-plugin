@@ -75,12 +75,16 @@ namespace UnityMcpPro
         {
             if (p.TryGetValue(key, out var val) && val != null)
             {
-                if (val is double d) return (float)d;
-                if (val is float f) return f;
-                if (val is long l) return l;
-                if (val is int i) return i;
-                if (float.TryParse(val.ToString(), System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out float parsed)) return parsed;
+                float number;
+                if (val is double d) number = (float)d;
+                else if (val is float f) number = f;
+                else if (val is long l) number = l;
+                else if (val is int i) number = i;
+                else if (!float.TryParse(val.ToString(), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out number)) return defaultValue;
+                if (float.IsInfinity(number) || float.IsNaN(number))
+                    throw new System.ArgumentException($"{key} is too large or not a number: {val}");
+                return number;
             }
             return defaultValue;
         }

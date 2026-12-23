@@ -301,7 +301,7 @@ namespace UnityMcpPro
                     var targetPos = relative
                         ? mouse.position.ReadValue() + new UnityEngine.Vector2(x, y)
                         : new UnityEngine.Vector2(x, y);
-                    InputSystem.QueueStateEvent(mouse, new MouseState { position = targetPos });
+                    InputSystem.QueueStateEvent(mouse, new MouseState { position = targetPos, delta = targetPos - mouse.position.ReadValue() });
                     return Queued($"Mouse moved to ({targetPos.x}, {targetPos.y})");
 
                 case "click":
@@ -895,8 +895,9 @@ namespace UnityMcpPro
                     if (name.Length == 1)
                     {
                         char c = char.ToUpper(name[0]);
-                        if (System.Enum.TryParse<Key>(c.ToString(), out Key k)) return k;
-                        if (c >= '0' && c <= '9' && System.Enum.TryParse<Key>("Digit" + c, out Key dk)) return dk;
+                        // Digits first: TryParse takes "6" for the sixth name of the list.
+                        if (c >= '0' && c <= '9') return System.Enum.Parse<Key>("Digit" + c);
+                        if (c >= 'A' && c <= 'Z') return System.Enum.Parse<Key>(c.ToString());
                     }
                     throw new ArgumentException($"Unknown key '{name}'. Examples: Space, W, A, S, D, Enter, Escape, LeftArrow");
             }

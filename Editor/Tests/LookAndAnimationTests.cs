@@ -192,7 +192,9 @@ namespace UnityMcpPro.Tests
             var ears = new GameObject("Ears");
             ears.transform.SetParent(_root.transform);
             ears.AddComponent<AudioListener>();
-            Assert.AreEqual(false, Run("add_audio_listener", "game_object_path", "/McpLook")["added"]);
+            var result = Run("add_audio_listener", "game_object_path", "/McpLook");
+            Assert.AreEqual(false, result["success"]);
+            Assert.AreEqual(false, result["added"]);
             Assert.IsNull(_root.GetComponent<AudioListener>());
         }
 

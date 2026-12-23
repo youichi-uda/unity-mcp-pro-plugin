@@ -158,7 +158,7 @@ namespace UnityMcpPro
                 {
                     return new Dictionary<string, object>
                     {
-                        { "success", true },
+                        { "success", go.GetComponent<AudioListener>() != null },
                         { "gameObject", go.name },
                         { "added", false },
                         { "hasListener", go.GetComponent<AudioListener>() != null },

@@ -472,6 +472,15 @@ namespace UnityMcpPro
                 void SetExtrude(string name, object value)
                     => Member.Set(extrude, Member.TypeOf(_splineExtrudeType, name) != null ? name : char.ToLowerInvariant(name[0]) + name.Substring(1), value);
                 SetExtrude("Container", container);
+                // Newer versions can also make roads and squares, and have no public way back to round.
+                var profile = _splineExtrudeType.GetProperty("Shape", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                if (profile != null)
+                {
+                    var circle = _splineExtrudeType.Assembly.GetType("UnityEngine.Splines.ExtrusionShapes.Circle");
+                    if (circle == null || !profile.CanWrite)
+                        throw new InvalidOperationException("The round profile of SplineExtrude could not be set in this version of the Splines package.");
+                    if (profile.GetValue(extrude)?.GetType() != circle) profile.SetValue(extrude, Activator.CreateInstance(circle));
+                }
                 SetExtrude("Radius", width * 0.5f);
                 SetExtrude("SegmentsPerUnit", segments / length);
                 _splineExtrudeType.GetMethod("Rebuild").Invoke(extrude, null);
@@ -561,7 +570,9 @@ namespace UnityMcpPro
                 sampledPoints.Add(container.transform.InverseTransformPoint(new Vector3(
                     Convert.ToSingle(Member.Get(at, "x")), Convert.ToSingle(Member.Get(at, "y")), Convert.ToSingle(Member.Get(at, "z")))));
             }
-            bool closed = segments > 2 && (sampledPoints[0] - sampledPoints[segments]).sqrMagnitude < 0.000001f;
+            bool closed = (sampledPoints[0] - sampledPoints[segments]).sqrMagnitude < 0.000001f;
+            if (closed && segments < 3)
+                throw new ArgumentException("A closed spline needs segments: 3 or more. Nothing was made.");
 
             var vertices = new List<Vector3>();
             var triangles = new List<int>();

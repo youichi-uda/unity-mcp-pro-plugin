@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.IO;
 using System.Text;
 using UnityEditor;
@@ -1385,7 +1386,7 @@ namespace UnityMcpPro
             const bool inputSystemOnly = false;
 #endif
             bool useNewInputSystem = GetBoolParam(p, "use_new_input_system", inputSystemOnly);
-            InteractionKey(interactionKey, out _, out _);
+            InteractionKey(interactionKey, useNewInputSystem, out _, out _);
             string inputWarning = null;
             if (useNewInputSystem)
             {
@@ -1441,9 +1442,15 @@ namespace UnityMcpPro
         }
 
         /// <summary>A key by its name in KeyCode, by its name in the Input System, or as it is written on the keyboard.</summary>
-        private static void InteractionKey(string name, out string keyCode, out string binding)
+        private static void InteractionKey(string name, bool newInput, out string keyCode, out string binding)
         {
             string key = (name ?? "").Trim();
+            if (!newInput && key.Length > 0 && !char.IsDigit(key[0]) && Enum.TryParse<KeyCode>(key, true, out var code) && code != KeyCode.None && Enum.IsDefined(typeof(KeyCode), code))
+            {
+                keyCode = Enum.GetNames(typeof(KeyCode)).First(n => string.Equals(n, key, StringComparison.OrdinalIgnoreCase));
+                binding = null;
+                return;
+            }
             if (key.Length == 1 && (key[0] >= 'a' && key[0] <= 'z' || key[0] >= 'A' && key[0] <= 'Z'))
             {
                 keyCode = key.ToUpperInvariant();
@@ -1487,12 +1494,12 @@ namespace UnityMcpPro
                 case "mouse2": case "middlemouse": keyCode = "Mouse2"; binding = "<Mouse>/middleButton"; return;
             }
             throw new ArgumentException($"Unknown interaction_key: {name}. Use a letter, a digit, F1 to F12, Space, Enter, Tab, Escape, Backspace, Delete, " +
-                "LeftShift, LeftCtrl, LeftAlt (or Right...), UpArrow, DownArrow, LeftArrow, RightArrow, Mouse0, Mouse1 or Mouse2. Nothing was written.");
+                "LeftShift, LeftCtrl, LeftAlt (or Right...), UpArrow, DownArrow, LeftArrow, RightArrow, Mouse0, Mouse1 or Mouse2" + (newInput ? "" : ", or any name of KeyCode") + ". Nothing was written.");
         }
 
         private static string GenerateInteractionSystemScript(float range, string key, bool useNewInput)
         {
-            InteractionKey(key, out string keyCode, out string binding);
+            InteractionKey(key, useNewInput, out string keyCode, out string binding);
             var sb = new StringBuilder();
 
             sb.AppendLine("using System.Collections.Generic;");

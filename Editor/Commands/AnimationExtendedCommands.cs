@@ -169,11 +169,14 @@ namespace UnityMcpPro
             if (blendTree == null)
                 throw new ArgumentException($"BlendTree not found in state: {stateName}. Create one first with create_blend_tree.");
 
-            bool flat = blendTree.blendType != BlendTreeType.Simple1D;
+            // A Direct tree has neither thresholds nor positions: a parameter is the weight of each motion.
+            bool direct = blendTree.blendType == BlendTreeType.Direct;
+            bool flat = !direct && blendTree.blendType != BlendTreeType.Simple1D;
             if (flat && string.IsNullOrEmpty(positionStr))
                 throw new ArgumentException($"This blend tree is {blendTree.blendType}, so position ('x,y') is needed; nothing was added.");
             RecordUndo(blendTree, "Add Blend Tree Motion");
-            if (flat)
+            if (direct) blendTree.AddChild(clip);
+            else if (flat)
             {
                 // 2D blend tree - parse position
                 var parts = positionStr.Split(',');
@@ -204,7 +207,7 @@ namespace UnityMcpPro
                 { "clip", clip.name },
                 { "threshold", threshold },
                 { "motions", blendTree.children.Select(c => (object)((c.motion != null ? c.motion.name : "(none)") + " at " +
-                    (flat ? c.position.x.ToString(CultureInfo.InvariantCulture) + "," + c.position.y.ToString(CultureInfo.InvariantCulture)
+                    (direct ? c.directBlendParameter : flat ? c.position.x.ToString(CultureInfo.InvariantCulture) + "," + c.position.y.ToString(CultureInfo.InvariantCulture)
                         : c.threshold.ToString(CultureInfo.InvariantCulture)))).ToList() },
                 { "childCount", blendTree.children.Length }
             };

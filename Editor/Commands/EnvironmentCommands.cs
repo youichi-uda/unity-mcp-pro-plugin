@@ -503,6 +503,7 @@ namespace UnityMcpPro
             if (pipeline != null) RecordUndo(pipeline, "Set Render Pipeline Settings");
 
             // URP and HDRP don't look at the quality settings for these; URP has them in its own asset.
+            bool assetChanged = false;
             void Set(string key, Action inQuality, string inAsset, object value)
             {
                 if (!Given(key)) return;
@@ -513,12 +514,16 @@ namespace UnityMcpPro
                         notApplied[key] = $"{pipeline.GetType().Name} has no setting for this that the plugin can change.";
                         return;
                     }
+                    object before = Member.Get(pipeline, inAsset);
                     Member.Set(pipeline, inAsset, value);
-                    if (Convert.ToSingle(Member.Get(pipeline, inAsset)) != Convert.ToSingle(value))
+                    object after = Member.Get(pipeline, inAsset);
+                    if (Convert.ToSingle(after) != Convert.ToSingle(value))
                     {
-                        notApplied[key] = $"{pipeline.name} took {Member.Get(pipeline, inAsset)} instead of {value}.";
+                        Member.Set(pipeline, inAsset, Convert.ToInt32(before));
+                        notApplied[key] = $"{pipeline.name} does not take {value} (the nearest it takes is {after}). It is still {before}.";
                         return;
                     }
+                    assetChanged = true;
                 }
                 inQuality();
                 applied.Add(key);
@@ -533,7 +538,7 @@ namespace UnityMcpPro
                 applied.Add("texture_quality");
             }
 
-            if (pipeline != null)
+            if (assetChanged)
             {
                 EditorUtility.SetDirty(pipeline);
                 AssetDatabase.SaveAssets();
@@ -547,7 +552,7 @@ namespace UnityMcpPro
                 { "success", true },
                 { "appliedSettings", applied },
                 { "notApplied", notApplied },
-                { "changedAsset", pipeline != null ? AssetDatabase.GetAssetPath(pipeline) : null },
+                { "changedAsset", assetChanged ? AssetDatabase.GetAssetPath(pipeline) : null },
                 { "qualityLevel", QualitySettings.names[QualitySettings.GetQualityLevel()] },
                 { "shadowDistance", QualitySettings.shadowDistance },
                 { "shadowCascades", QualitySettings.shadowCascades },

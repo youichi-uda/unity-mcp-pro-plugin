@@ -98,10 +98,12 @@ namespace UnityMcpPro
             var curve = existingCurve ?? new AnimationCurve();
 
             // AddKey does nothing when there is already a key at this time.
-            int at = Array.FindIndex(curve.keys, k => Mathf.Abs(k.time - time) < 0.0001f);
-            if (at < 0) curve.AddKey(new Keyframe(time, value));
-            else
+            int at = -1;
+            if (curve.AddKey(new Keyframe(time, value)) < 0)
             {
+                at = 0;
+                for (int i = 1; i < curve.length; i++)
+                    if (Mathf.Abs(curve[i].time - time) < Mathf.Abs(curve[at].time - time)) at = i;
                 var key = curve[at];
                 key.value = value;
                 curve.MoveKey(at, key);
@@ -430,6 +432,18 @@ namespace UnityMcpPro
             if (hasDefault && paramType == AnimatorControllerParameterType.Trigger)
                 throw new ArgumentException("A Trigger has no default value. Nothing was changed.");
 
+            float defaultNumber = 0;
+            bool defaultOn = false;
+            if (hasDefault)
+            {
+                string text = Convert.ToString(given, CultureInfo.InvariantCulture);
+                bool read = paramType == AnimatorControllerParameterType.Bool ? bool.TryParse(text, out defaultOn)
+                    : float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out defaultNumber) &&
+                        (paramType != AnimatorControllerParameterType.Int || defaultNumber == Mathf.Floor(defaultNumber));
+                if (!read)
+                    throw new ArgumentException($"default_value '{text}' does not fit the type {paramType}. Nothing was changed.");
+            }
+
             if (existing == null) controller.AddParameter(paramName, paramType);
             else if (typeChanged)
             {
@@ -449,13 +463,13 @@ namespace UnityMcpPro
                         switch (paramType)
                         {
                             case AnimatorControllerParameterType.Float:
-                                parameters[i].defaultFloat = GetFloatParam(p, "default_value");
+                                parameters[i].defaultFloat = defaultNumber;
                                 break;
                             case AnimatorControllerParameterType.Int:
                                 parameters[i].defaultInt = GetIntParam(p, "default_value");
                                 break;
                             case AnimatorControllerParameterType.Bool:
-                                parameters[i].defaultBool = GetBoolParam(p, "default_value");
+                                parameters[i].defaultBool = defaultOn;
                                 break;
                         }
                         controller.parameters = parameters;

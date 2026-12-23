@@ -25,6 +25,7 @@ namespace UnityMcpPro
         [InitializeOnLoadMethod]
         private static void Hook() => EditorApplication.playModeStateChanged += change =>
         {
+            if (change == PlayModeStateChange.EnteredEditMode) DropUnstarted();
             if (change != PlayModeStateChange.EnteredPlayMode) return;
             foreach (var kind in Starters.Keys)
                 if (Read(kind) is Dictionary<string, object> run && (string)run["state"] == "starting")
@@ -49,6 +50,16 @@ namespace UnityMcpPro
                 throw new InvalidOperationException("Play Mode can't start while scripts have compile errors. See get_compilation_errors.");
             Write(kind, "starting", "params", parameters);
             EditorApplication.isPlaying = true;
+            // Is lost with the reload when Unity does enter Play Mode.
+            EditorApplication.delayCall += () => { if (!EditorApplication.isPlayingOrWillChangePlaymode) DropUnstarted(); };
+        }
+
+        /// <summary>Otherwise the run would start when the user presses Play some time later.</summary>
+        private static void DropUnstarted()
+        {
+            foreach (var kind in Starters.Keys)
+                if (Read(kind) is Dictionary<string, object> run && (string)run["state"] == "starting")
+                    Write(kind, "not_started", "params", null);
         }
 
         private static void Begin(string kind, Dictionary<string, object> parameters)

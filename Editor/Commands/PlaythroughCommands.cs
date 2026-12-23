@@ -343,6 +343,11 @@ namespace UnityMcpPro
 
         private static string GenerateScenario(string className, string name, List<object> steps, Func<string, string> keyName, out bool usesInput)
         {
+            // A class can't have a member with its own name.
+            if (Array.IndexOf(new[] { "Start", "Check", "Fail", "PressKey", "Click" }, className) >= 0)
+                throw new ArgumentException($"A scenario script can't be named '{className}'; nothing was written. Use another file name.");
+            string run = className == "RunScenario" ? "RunSteps" : "RunScenario";
+
             // Safe inside a C# string.
             string Text(string value) => value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "").Replace("\n", "\\n");
             string Number(float value) => value.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "f";
@@ -416,9 +421,9 @@ namespace UnityMcpPro
             sb.AppendLine("    private int _assertsPassed;");
             sb.AppendLine("    private int _assertsFailed;");
             sb.AppendLine();
-            sb.AppendLine("    private IEnumerator Start() => RunScenario();");
+            sb.AppendLine($"    private IEnumerator Start() => {run}();");
             sb.AppendLine();
-            sb.AppendLine("    public IEnumerator RunScenario()");
+            sb.AppendLine($"    public IEnumerator {run}()");
             sb.AppendLine("    {");
             sb.AppendLine($"        Debug.Log(\"[Scenario] Starting: {Text(name)}\");");
             sb.Append(body);
@@ -450,7 +455,7 @@ namespace UnityMcpPro
                 sb.AppendLine("    {");
                 sb.AppendLine("        if (Keyboard.current == null) { Fail(\"no keyboard, \" + key + \" was not pressed\"); yield break; }");
                 sb.AppendLine("        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(key));");
-                sb.AppendLine("        yield return new WaitForSeconds(0.1f);");
+                sb.AppendLine("        yield return new WaitForSecondsRealtime(0.1f);");
                 sb.AppendLine("        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());");
                 sb.AppendLine("        yield return null;");
                 sb.AppendLine("    }");

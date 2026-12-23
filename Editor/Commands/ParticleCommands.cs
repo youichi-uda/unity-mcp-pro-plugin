@@ -211,9 +211,9 @@ namespace UnityMcpPro
             RecordUndo(ps, "Set Particle Module");
             // The duration can't be changed while the system plays.
             bool restart = set.Contains("duration") && ps.isPlaying;
-            if (restart) ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            if (restart) ps.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
             foreach (var change in changes) change();
-            if (restart) ps.Play(true);
+            if (restart) ps.Play(false);
 
             EditorUtility.SetDirty(ps);
             var result = (Dictionary<string, object>)Success($"Updated {moduleName} module on {go.name}");
