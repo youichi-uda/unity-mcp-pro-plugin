@@ -249,56 +249,41 @@ namespace UnityMcpPro
         {
             bool clean = GetBoolParam(p, "clean", false);
 
-            if (!ResolveTypes())
-                throw new InvalidOperationException("Addressables package is not installed.");
+            GetSettings();
 
+            var statics = _settingsType.GetMethods(BindingFlags.Public | BindingFlags.Static);
+            // The version without the out result can't tell a failed build from a good one.
+            var buildMethod = statics.FirstOrDefault(m => m.Name == "BuildPlayerContent" &&
+                m.GetParameters().Length == 1 && m.GetParameters()[0].IsOut);
+            var cleanMethod = statics.FirstOrDefault(m => m.Name == "CleanPlayerContent");
+            if (buildMethod == null || (clean && cleanMethod == null))
+                throw new InvalidOperationException("This version of Addressables is not supported: its build method was not found");
+
+            object build;
             try
             {
-                if (clean)
-                {
-                    // Clean build
-                    var cleanMethod = _settingsType.GetMethod("CleanPlayerContent",
-                        BindingFlags.Public | BindingFlags.Static);
-                    cleanMethod?.Invoke(null, null);
-                }
-
-                // BuildPlayerContent
-                var buildMethod = _settingsType.GetMethod("BuildPlayerContent",
-                    BindingFlags.Public | BindingFlags.Static,
-                    null, Type.EmptyTypes, null);
-
-                if (buildMethod == null)
-                {
-                    // Try with parameters
-                    buildMethod = _settingsType.GetMethods(BindingFlags.Public | BindingFlags.Static)
-                        .FirstOrDefault(m => m.Name == "BuildPlayerContent");
-                }
-
-                if (buildMethod == null)
-                    throw new InvalidOperationException("BuildPlayerContent method not found");
-
-                var paramCount = buildMethod.GetParameters().Length;
-                object result;
-                if (paramCount == 0)
-                    result = buildMethod.Invoke(null, null);
-                else
-                    result = buildMethod.Invoke(null, new object[paramCount]);
-
-                // Try to get build result info
-                string resultStr = result?.ToString() ?? "Build completed";
-
-                return new Dictionary<string, object>
-                {
-                    { "success", true },
-                    { "clean", clean },
-                    { "result", resultStr },
-                    { "message", $"Addressables build completed{(clean ? " (clean)" : "")}" }
-                };
+                if (clean) cleanMethod.Invoke(null, new object[cleanMethod.GetParameters().Length]);
+                var args = new object[1];
+                buildMethod.Invoke(null, args);
+                build = args[0];
             }
             catch (TargetInvocationException ex)
             {
                 throw new InvalidOperationException($"Addressables build failed: {ex.InnerException?.Message ?? ex.Message}");
             }
+
+            string error = build == null ? "Unity returned no build result (see the console)" : Member.Get(build, "Error") as string;
+            if (!string.IsNullOrEmpty(error))
+                throw new InvalidOperationException($"Addressables build failed: {error}");
+
+            return new Dictionary<string, object>
+            {
+                { "success", true },
+                { "clean", clean },
+                { "output_path", Member.Get(build, "OutputPath") },
+                { "duration_seconds", Member.Get(build, "Duration") },
+                { "message", $"Addressables build completed{(clean ? " (clean)" : "")}" }
+            };
         }
 
         private static object GetAddressableInfo(Dictionary<string, object> p)
