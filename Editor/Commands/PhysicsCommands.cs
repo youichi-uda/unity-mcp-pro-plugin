@@ -237,25 +237,15 @@ namespace UnityMcpPro
             if (go.GetComponent<Rigidbody>() == null)
                 Undo.AddComponent<Rigidbody>(go);
 
-            var props = GetDictParam(p, "properties");
-            if (props != null)
-            {
-                var so = new SerializedObject(joint);
-                foreach (var kvp in props)
-                {
-                    var prop = so.FindProperty(kvp.Key);
-                    if (prop != null) SetSerializedPropertyValue(prop, kvp.Value);
-                }
-                so.ApplyModifiedProperties();
-            }
-
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "gameObject", go.name },
                 { "jointType", joint.GetType().Name },
                 { "connectedBody", joint.connectedBody != null ? joint.connectedBody.name : "none" }
             };
+            PropertySetter.SetAll(new[] { joint }, GetDictParam(p, "properties"), result);
+            return result;
         }
     }
 }

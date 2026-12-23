@@ -247,60 +247,22 @@ namespace UnityMcpPro
                 case SerializedPropertyType.Bounds:
                     var b = prop.boundsValue;
                     return $"Bounds(center:{b.center}, size:{b.size})";
+                case SerializedPropertyType.LayerMask:
+                    return prop.intValue;
+                case SerializedPropertyType.Vector2Int:
+                    var v2i = prop.vector2IntValue;
+                    return $"Vector2Int({v2i.x},{v2i.y})";
+                case SerializedPropertyType.Vector3Int:
+                    var v3i = prop.vector3IntValue;
+                    return $"Vector3Int({v3i.x},{v3i.y},{v3i.z})";
+                case SerializedPropertyType.Generic when prop.isArray:
+                    return $"{prop.arrayElementType}[{prop.arraySize}]";
                 default:
                     return prop.propertyType.ToString();
             }
         }
 
         protected static void SetSerializedPropertyValue(SerializedProperty prop, object value)
-        {
-            string strVal = value?.ToString() ?? "";
-
-            switch (prop.propertyType)
-            {
-                case SerializedPropertyType.Integer:
-                    prop.intValue = Convert.ToInt32(value);
-                    break;
-                case SerializedPropertyType.Boolean:
-                    prop.boolValue = Convert.ToBoolean(value);
-                    break;
-                case SerializedPropertyType.Float:
-                    prop.floatValue = Convert.ToSingle(value);
-                    break;
-                case SerializedPropertyType.String:
-                    prop.stringValue = strVal;
-                    break;
-                case SerializedPropertyType.Color:
-                    prop.colorValue = TypeParser.ParseColor(strVal);
-                    break;
-                case SerializedPropertyType.Vector2:
-                    prop.vector2Value = TypeParser.ParseVector2(strVal);
-                    break;
-                case SerializedPropertyType.Vector3:
-                    prop.vector3Value = TypeParser.ParseVector3(strVal);
-                    break;
-                case SerializedPropertyType.Vector4:
-                    prop.vector4Value = TypeParser.ParseVector4(strVal);
-                    break;
-                case SerializedPropertyType.Quaternion:
-                    prop.quaternionValue = Quaternion.Euler(TypeParser.ParseVector3(strVal));
-                    break;
-                case SerializedPropertyType.Enum:
-                    if (int.TryParse(strVal, out int enumIdx))
-                        prop.enumValueIndex = enumIdx;
-                    else
-                    {
-                        for (int i = 0; i < prop.enumDisplayNames.Length; i++)
-                        {
-                            if (prop.enumDisplayNames[i].Equals(strVal, StringComparison.OrdinalIgnoreCase))
-                            {
-                                prop.enumValueIndex = i;
-                                break;
-                            }
-                        }
-                    }
-                    break;
-            }
-        }
+            => PropertySetter.Set(prop, value);
     }
 }

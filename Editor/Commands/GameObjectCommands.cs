@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 
@@ -171,39 +170,18 @@ namespace UnityMcpPro
 
             RecordUndo(comp, $"Update {componentName}.{property}");
 
-            // Use SerializedObject for reliable property setting
-            var so = new SerializedObject(comp);
-            var prop = so.FindProperty(property);
-
-            if (prop != null)
-            {
-                SetSerializedPropertyValue(prop, value);
-                so.ApplyModifiedProperties();
-            }
-            else
-            {
-                // Fallback: try reflection
-                var fieldInfo = comp.GetType().GetField(property,
-                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                var propInfo = comp.GetType().GetProperty(property,
-                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-
-                if (propInfo != null && propInfo.CanWrite)
-                {
-                    propInfo.SetValue(comp, TypeParser.ConvertValue(value, propInfo.PropertyType));
-                }
-                else if (fieldInfo != null)
-                {
-                    fieldInfo.SetValue(comp, TypeParser.ConvertValue(value, fieldInfo.FieldType));
-                }
-                else
-                {
-                    throw new ArgumentException($"Property '{property}' not found on {componentName}");
-                }
-            }
+            PropertySetter.Set(comp, property, value);
 
             EditorUtility.SetDirty(comp);
-            return Success($"Updated {componentName}.{property}");
+            var result = new Dictionary<string, object>
+            {
+                { "success", true },
+                { "message", $"Updated {componentName}.{property}" }
+            };
+            // Read back what is really there: Unity may clamp it, or OnValidate may change it.
+            var stored = new SerializedObject(comp).FindProperty(property);
+            if (stored != null) result["value"] = GetSerializedPropertyValue(stored);
+            return result;
         }
 
         private static object AddComponent(Dictionary<string, object> p)
@@ -222,29 +200,17 @@ namespace UnityMcpPro
                 throw new ArgumentException($"Component type not found: {componentName}");
 
             var comp = Undo.AddComponent(go, componentType);
+            if (comp == null)
+                throw new InvalidOperationException($"Unity refused to add {componentType.Name} to {go.name} (see the console)");
 
-            // Apply initial properties
-            var props = GetDictParam(p, "properties");
-            if (props != null)
-            {
-                var so = new SerializedObject(comp);
-                foreach (var kvp in props)
-                {
-                    var prop = so.FindProperty(kvp.Key);
-                    if (prop != null)
-                    {
-                        SetSerializedPropertyValue(prop, kvp.Value);
-                    }
-                }
-                so.ApplyModifiedProperties();
-            }
-
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "gameObject", go.name },
                 { "component", componentType.Name }
             };
+            PropertySetter.SetAll(new[] { comp }, GetDictParam(p, "properties"), result);
+            return result;
         }
 
         private static object SetTransform(Dictionary<string, object> p)

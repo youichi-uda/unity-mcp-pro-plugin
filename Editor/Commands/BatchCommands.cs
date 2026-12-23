@@ -228,34 +228,27 @@ namespace UnityMcpPro
 
             var props = GetDictParam(p, "properties");
             var targets = FindAllTargets(paths);
-            int added = 0;
+            var comps = new List<Component>();
             Undo.SetCurrentGroupName("MCP: Batch Add Component");
 
             foreach (var go in targets)
             {
                 var comp = Undo.AddComponent(go, componentType);
-                added++;
-
-                if (props != null)
-                {
-                    var so = new SerializedObject(comp);
-                    foreach (var kvp in props)
-                    {
-                        var prop = so.FindProperty(kvp.Key);
-                        if (prop != null)
-                            SetSerializedPropertyValue(prop, kvp.Value);
-                    }
-                    so.ApplyModifiedProperties();
-                }
+                if (comp == null)
+                    throw new InvalidOperationException($"Unity refused to add {componentType.Name} to {go.name} (see the console)");
+                comps.Add(comp);
             }
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
-                { "added", added },
+                { "added", comps.Count },
                 { "component", componentType.Name }
             };
+            PropertySetter.SetAll(comps, props, result);
+            return result;
         }
+
         private static object BatchExecute(Dictionary<string, object> p)
         {
             var commands = p.ContainsKey("commands") ? p["commands"] as List<object> : null;

@@ -72,9 +72,9 @@ namespace UnityMcpPro
             if (targetType == typeof(Vector4)) return ParseVector4(strVal);
             if (targetType == typeof(Color)) return ParseColor(strVal);
             if (targetType == typeof(Quaternion)) return Quaternion.Euler(ParseVector3(strVal));
-            if (targetType == typeof(int)) return (int)Convert.ToDouble(value); // truncate toward zero
-            if (targetType == typeof(float)) return Convert.ToSingle(value);
-            if (targetType == typeof(double)) return Convert.ToDouble(value);
+            if (targetType == typeof(int)) return (int)Convert.ToDouble(value, CultureInfo.InvariantCulture); // truncate toward zero
+            if (targetType == typeof(float)) return Convert.ToSingle(value, CultureInfo.InvariantCulture);
+            if (targetType == typeof(double)) return Convert.ToDouble(value, CultureInfo.InvariantCulture);
             if (targetType == typeof(bool)) return Convert.ToBoolean(value);
             if (targetType == typeof(string)) return strVal;
             if (targetType.IsEnum)
@@ -157,8 +157,10 @@ namespace UnityMcpPro
 
             foreach (var part in parts)
             {
-                if (float.TryParse(part.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float num))
-                    nums.Add(num);
+                // Skipping a bad part would move the numbers after it to the wrong axis.
+                if (!float.TryParse(part.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float num))
+                    throw new ArgumentException($"'{part.Trim()}' in '{value}' is not a number");
+                nums.Add(num);
             }
 
             return nums.ToArray();
