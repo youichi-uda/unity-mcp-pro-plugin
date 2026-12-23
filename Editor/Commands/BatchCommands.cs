@@ -260,72 +260,97 @@ namespace UnityMcpPro
             if (commands == null || commands.Count == 0)
                 throw new ArgumentException("commands is required and must be non-empty");
 
+            // Start a new undo group: without this the group also holds whatever was edited just
+            // before the batch, and rolling back would take that with it.
+            Undo.IncrementCurrentGroup();
             int undoGroup = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName("MCP: Batch Execute");
 
             var results = new List<object>();
-            int succeeded = 0;
+            var done = new List<Dictionary<string, object>>();
             int failed = 0;
 
             foreach (var cmdObj in commands)
             {
-                var cmd = cmdObj as Dictionary<string, object>;
-                if (cmd == null) continue;
-
-                string method = cmd.ContainsKey("method") ? cmd["method"].ToString() : null;
-                var cmdParams = cmd.ContainsKey("params") ? cmd["params"] as Dictionary<string, object> : new Dictionary<string, object>();
-
-                if (string.IsNullOrEmpty(method))
+                var row = RunBatchCommand(cmdObj as Dictionary<string, object>);
+                results.Add(row);
+                if ((bool)row["success"])
                 {
-                    results.Add(new Dictionary<string, object>
-                    {
-                        { "method", "unknown" },
-                        { "success", false },
-                        { "error", "method is required" }
-                    });
-                    failed++;
-                    if (stopOnError) break;
+                    done.Add(row);
                     continue;
                 }
-
-                try
-                {
-                    var result = _routerRef.ExecuteDirect(method, cmdParams ?? new Dictionary<string, object>());
-                    results.Add(new Dictionary<string, object>
-                    {
-                        { "method", method },
-                        { "success", true },
-                        { "result", result }
-                    });
-                    succeeded++;
-                }
-                catch (Exception ex)
-                {
-                    results.Add(new Dictionary<string, object>
-                    {
-                        { "method", method },
-                        { "success", false },
-                        { "error", ex.Message }
-                    });
-                    failed++;
-                    if (stopOnError)
-                    {
-                        // Undo all changes on error
-                        Undo.RevertAllDownToGroup(undoGroup);
-                        break;
-                    }
-                }
+                failed++;
+                if (stopOnError) break;
             }
 
-            Undo.CollapseUndoOperations(undoGroup);
+            int succeeded = done.Count;
+            bool rolledBack = stopOnError && failed > 0;
+            if (rolledBack)
+            {
+                Undo.RevertAllDownToGroup(undoGroup);
+                foreach (var row in done) row["rolled_back"] = true;
+            }
+            else
+            {
+                Undo.SetCurrentGroupName("MCP: Batch Execute");
+                Undo.CollapseUndoOperations(undoGroup);
+            }
 
-            return new Dictionary<string, object>
+            var response = new Dictionary<string, object>
             {
                 { "totalCommands", commands.Count },
                 { "succeeded", succeeded },
                 { "failed", failed },
-                { "stoppedOnError", stopOnError && failed > 0 },
+                { "stoppedOnError", rolledBack },
+                { "rolledBack", rolledBack },
                 { "results", results }
+            };
+            if (rolledBack && succeeded > 0)
+                response["warning"] = $"Stopped at the first error. The scene changes of the {succeeded} command(s) before it " +
+                    "were undone; files and assets they created or changed were not.";
+            return response;
+        }
+
+        private static Dictionary<string, object> RunBatchCommand(Dictionary<string, object> cmd)
+        {
+            string method = cmd != null && cmd.TryGetValue("method", out var m) ? m?.ToString() : null;
+            if (string.IsNullOrEmpty(method))
+                return BatchFailure("unknown", "method is required");
+
+            var cmdParams = cmd.TryGetValue("params", out var ps) ? ps as Dictionary<string, object> : null;
+            try
+            {
+                var result = _routerRef.ExecuteDirect(method, cmdParams ?? new Dictionary<string, object>());
+
+                // Some commands report a failure in their result instead of throwing.
+                if (result is Dictionary<string, object> r && r.TryGetValue("success", out var ok) && ok is bool b && !b)
+                {
+                    var row = BatchFailure(method, r.TryGetValue("message", out var msg) ? msg?.ToString()
+                        : r.TryGetValue("error", out var err) ? err?.ToString() : "The command reported success: false");
+                    row["result"] = result;
+                    return row;
+                }
+
+                return new Dictionary<string, object>
+                {
+                    { "method", method },
+                    { "success", true },
+                    { "result", result }
+                };
+            }
+            catch (Exception ex)
+            {
+                return BatchFailure(method, ex.Message);
+            }
+        }
+
+        private static Dictionary<string, object> BatchFailure(string method, string error)
+        {
+            return new Dictionary<string, object>
+            {
+                { "method", method },
+                { "success", false },
+                { "error", error }
             };
         }
     }
