@@ -405,44 +405,11 @@ namespace UnityMcpPro
             }
 
             // Set default locale
+            string warning = null;
             if (!string.IsNullOrEmpty(defaultLocale))
             {
-                // Get the LocalizationSettings instance
-                var getSettingsMethod = _localizationSettingsType?.GetProperty("Instance",
-                    BindingFlags.Public | BindingFlags.Static);
-
-                // Find the locale object for the default code
-                var getLocalesMethod = _localizationEditorSettingsType.GetMethod("GetLocales",
-                    BindingFlags.Public | BindingFlags.Static);
-                var localesList = getLocalesMethod?.Invoke(null, null) as System.Collections.IList;
-
-                if (localesList != null)
-                {
-                    foreach (var locale in localesList)
-                    {
-                        var idProp = _localeType.GetProperty("Identifier",
-                            BindingFlags.Public | BindingFlags.Instance);
-                        var id = idProp?.GetValue(locale);
-                        var codeProp = _localeIdentifierType?.GetProperty("Code",
-                            BindingFlags.Public | BindingFlags.Instance);
-                        string localeCode = codeProp?.GetValue(id)?.ToString() ?? "";
-
-                        if (localeCode.Equals(defaultLocale, StringComparison.OrdinalIgnoreCase))
-                        {
-                            // Set as project locale via settings
-                            var settingsInstance = getSettingsMethod?.GetValue(null);
-                            if (settingsInstance != null)
-                            {
-                                var selectedLocaleProp = _localizationSettingsType.GetProperty("SelectedLocale",
-                                    BindingFlags.Public | BindingFlags.Instance);
-                                selectedLocaleProp?.SetValue(settingsInstance, locale);
-                                EditorUtility.SetDirty(settingsInstance as UnityEngine.Object);
-                            }
-                            changes.Add($"Set default locale: {defaultLocale}");
-                            break;
-                        }
-                    }
-                }
+                warning = SetDefaultLocale(defaultLocale);
+                changes.Add($"Set default locale: {defaultLocale}");
             }
 
             AssetDatabase.SaveAssets();
@@ -465,7 +432,7 @@ namespace UnityMcpPro
                 }
             }
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "changes", changes },
@@ -474,6 +441,43 @@ namespace UnityMcpPro
                     ? $"Locale settings updated: {string.Join("; ", changes)}"
                     : "No changes applied" }
             };
+            if (warning != null) result["warning"] = warning;
+            return result;
+        }
+
+        /// <summary>
+        /// The locale a build starts in comes from the startup selectors and then the project
+        /// locale; SelectedLocale is only the one in use now. Returns a warning or null.
+        /// </summary>
+        private static string SetDefaultLocale(string code)
+        {
+            var settings = _localizationEditorSettingsType.GetProperty("ActiveLocalizationSettings",
+                BindingFlags.Public | BindingFlags.Static)?.GetValue(null) as UnityEngine.Object;
+            if (settings == null)
+                throw new InvalidOperationException("The project has no Localization Settings. Create them in Project Settings > Localization first.");
+
+            var locales = _localizationEditorSettingsType.GetMethod("GetLocales", BindingFlags.Public | BindingFlags.Static)
+                ?.Invoke(null, null) as System.Collections.IEnumerable;
+            var locale = locales?.Cast<UnityEngine.Object>().FirstOrDefault(l => l != null &&
+                string.Equals(Member.Get(l, "Identifier.Code") as string, code, StringComparison.OrdinalIgnoreCase));
+            if (locale == null)
+                throw new ArgumentException($"The project has no locale '{code}'. Add it with add_locales.");
+
+            var projectLocale = _localizationSettingsType.GetProperty("ProjectLocale", BindingFlags.Public | BindingFlags.Static);
+            if (projectLocale == null || !projectLocale.CanWrite)
+                throw new InvalidOperationException("This version of the Localization package is not supported: LocalizationSettings.ProjectLocale was not found");
+            projectLocale.SetValue(null, locale);
+
+            var getSelectors = _localizationSettingsType.GetMethod("GetStartupLocaleSelectors", Type.EmptyTypes);
+            var selectors = (getSelectors?.Invoke(settings, null) as System.Collections.IEnumerable)?.Cast<object>()
+                .Where(s => s != null).ToList() ?? new List<object>();
+            var specific = selectors.FirstOrDefault(s => s.GetType().Name == "SpecificLocaleSelector");
+            if (specific != null) Member.Set(specific, "LocaleId", Member.Get(locale, "Identifier"));
+            EditorUtility.SetDirty(settings);
+
+            var earlier = selectors.TakeWhile(s => s != specific).Select(s => s.GetType().Name).ToList();
+            return earlier.Count == 0 ? null
+                : $"These startup selectors are asked first and can start the game in another language: {string.Join(", ", earlier)} (Project Settings > Localization).";
         }
 
         // Helper: ensure a locale asset exists
