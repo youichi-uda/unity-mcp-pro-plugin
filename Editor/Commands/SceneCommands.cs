@@ -86,6 +86,9 @@ namespace UnityMcpPro
             if (!path.EndsWith(".unity"))
                 path += ".unity";
 
+            RefuseOverwrite(p, path);
+            var autoSaved = SaveOpenScenes(GetBoolParam(p, "discard_unsaved"));
+
             // Create directory if needed
             string dir = System.IO.Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir))
@@ -95,9 +98,50 @@ namespace UnityMcpPro
             }
 
             var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
-            EditorSceneManager.SaveScene(scene, path);
+            if (!EditorSceneManager.SaveScene(scene, path))
+                throw new System.InvalidOperationException(
+                    $"Unity could not save the new scene to {path}. It is open, but untitled.");
 
-            return Success($"Scene created at {path}");
+            return SceneOpened($"Scene created at {path}", autoSaved);
+        }
+
+        private static object SceneOpened(string message, List<string> autoSaved)
+        {
+            var result = new Dictionary<string, object> { { "success", true }, { "message", message } };
+            if (autoSaved.Count > 0) result["auto_saved"] = autoSaved;
+            return result;
+        }
+
+        /// <summary>
+        /// Call before replacing the open scenes: Unity drops their unsaved changes without a
+        /// word. Scenes that have a file are saved. An untitled scene can't be saved without
+        /// the modal "Save Scene" dialog (which froze the editor), so it must be saved with a
+        /// path first or explicitly discarded.
+        /// </summary>
+        private static List<string> SaveOpenScenes(bool discardUntitled)
+        {
+            var dirty = new List<Scene>();
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var s = SceneManager.GetSceneAt(i);
+                if (!s.isDirty) continue;
+                if (!string.IsNullOrEmpty(s.path))
+                    dirty.Add(s);
+                else if (!discardUntitled)
+                    throw new System.InvalidOperationException(
+                        "The current scene is untitled and has unsaved changes. Save it first with save_scene (path: ...), " +
+                        "or pass discard_unsaved: true to drop them.");
+            }
+
+            var saved = new List<string>();
+            foreach (var s in dirty)
+            {
+                if (!EditorSceneManager.SaveScene(s))
+                    throw new System.InvalidOperationException(
+                        $"Unity could not save the changes in {s.path}, so the scene was left open.");
+                saved.Add(s.path);
+            }
+            return saved;
         }
 
         private static object OpenScene(Dictionary<string, object> p)
@@ -110,26 +154,11 @@ namespace UnityMcpPro
             if (!System.IO.File.Exists(path))
                 throw new System.ArgumentException($"Scene file not found: {path}");
 
-            // Auto-save modified scenes without dialog to avoid blocking MCP operations.
-            // An untitled scene can't be saved without the modal "Save Scene" file
-            // dialog (which froze the editor), so it must be saved with a path or
-            // explicitly discarded.
-            bool discard = GetBoolParam(p, "discard_unsaved", false);
-            for (int i = 0; i < SceneManager.sceneCount; i++)
-            {
-                var s = SceneManager.GetSceneAt(i);
-                if (!s.isDirty) continue;
-                if (!string.IsNullOrEmpty(s.path))
-                    EditorSceneManager.SaveScene(s);
-                else if (!discard)
-                    throw new System.InvalidOperationException(
-                        "The current scene is untitled and has unsaved changes. Save it first with save_scene (path: ...), " +
-                        "or pass discard_unsaved: true to drop them.");
-            }
+            var autoSaved = SaveOpenScenes(GetBoolParam(p, "discard_unsaved"));
 
             EditorSceneManager.OpenScene(path);
 
-            return Success($"Opened scene: {path}");
+            return SceneOpened($"Opened scene: {path}", autoSaved);
         }
 
         private static object SaveScene(Dictionary<string, object> p)
@@ -151,6 +180,8 @@ namespace UnityMcpPro
                 path = "Assets/" + path.TrimStart('/');
             if (!path.EndsWith(".unity"))
                 path += ".unity";
+            if (!string.Equals(path, scene.path, System.StringComparison.OrdinalIgnoreCase))
+                RefuseOverwrite(p, path);
             var dir = System.IO.Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir))
                 System.IO.Directory.CreateDirectory(dir);

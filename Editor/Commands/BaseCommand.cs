@@ -137,6 +137,23 @@ namespace UnityMcpPro
                 throw new InvalidOperationException($"'{commandName}' cannot be used during Play Mode. Use stop_scene first.");
         }
 
+        /// <summary>
+        /// Call before writing a file or asset at a path that may already be taken. Undo does
+        /// not bring a replaced file back, so replacing one needs overwrite: true. Rewriting a
+        /// text file with the content it already has is not a replacement.
+        /// </summary>
+        protected static void RefuseOverwrite(Dictionary<string, object> p, string path,
+            string newContent = null, string hint = null)
+        {
+            if (GetBoolParam(p, "overwrite")) return;
+            string full = System.IO.Path.Combine(Application.dataPath, "..", path);
+            if (!System.IO.File.Exists(full)) return;
+            if (newContent != null && System.IO.File.ReadAllText(full) == newContent) return;
+            throw new InvalidOperationException(
+                $"{path} already exists; nothing was changed. {hint ?? "Use another path."} " +
+                "Pass overwrite: true to replace it (undo can't bring the old content back).");
+        }
+
         protected static void RecordUndo(UnityEngine.Object obj, string actionName)
         {
             Undo.RecordObject(obj, $"MCP: {actionName}");

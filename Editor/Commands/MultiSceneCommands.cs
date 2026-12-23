@@ -104,7 +104,16 @@ namespace UnityMcpPro
             bool wasDirty = targetScene.isDirty;
 
             if (save && targetScene.isDirty)
-                EditorSceneManager.SaveScene(targetScene);
+            {
+                // Saving an untitled scene opens a modal dialog that freezes the editor.
+                if (string.IsNullOrEmpty(targetScene.path))
+                    throw new InvalidOperationException(
+                        "This scene is untitled and has unsaved changes. Make it active and save it with save_scene (path: ...), " +
+                        "or pass save: false to drop them.");
+                if (!EditorSceneManager.SaveScene(targetScene))
+                    throw new InvalidOperationException(
+                        $"Unity could not save the changes in {targetScene.path}, so it was not unloaded.");
+            }
 
             EditorSceneManager.CloseScene(targetScene, true);
 
