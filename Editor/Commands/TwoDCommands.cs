@@ -424,78 +424,77 @@ namespace UnityMcpPro
         private static object Setup2DPhysics(Dictionary<string, object> p)
         {
             string targetPath = GetStringParam(p, "target");
-            string bodyTypeStr = GetStringParam(p, "body_type", "Dynamic");
-            float gravityScale = GetFloatParam(p, "gravity_scale", 1f);
-            float mass = GetFloatParam(p, "mass", 1f);
-            float linearDrag = GetFloatParam(p, "linear_drag", 0f);
-            float angularDrag = GetFloatParam(p, "angular_drag", 0.05f);
-            bool freezeRotation = GetBoolParam(p, "freeze_rotation");
-            string collisionDetectionStr = GetStringParam(p, "collision_detection", "Discrete");
+            string bodyTypeStr = GetStringParam(p, "body_type");
+            string collisionDetectionStr = GetStringParam(p, "collision_detection");
 
             if (string.IsNullOrEmpty(targetPath))
                 throw new ArgumentException("target is required");
 
-            var go = FindGameObject(targetPath);
-            var rb = go.GetComponent<Rigidbody2D>();
-            if (rb == null)
-                rb = Undo.AddComponent<Rigidbody2D>(go);
-            else
-                RecordUndo(rb, "Setup 2D Physics");
-
-            // Set body type
-            switch (bodyTypeStr.ToLower())
+            // Read the names before touching the object, so a wrong one changes nothing.
+            RigidbodyType2D? bodyType = null;
+            switch (bodyTypeStr?.ToLowerInvariant())
             {
-                case "dynamic":
-                    rb.bodyType = RigidbodyType2D.Dynamic;
-                    break;
-                case "kinematic":
-                    rb.bodyType = RigidbodyType2D.Kinematic;
-                    break;
-                case "static":
-                    rb.bodyType = RigidbodyType2D.Static;
-                    break;
+                case null: break;
+                case "dynamic": bodyType = RigidbodyType2D.Dynamic; break;
+                case "kinematic": bodyType = RigidbodyType2D.Kinematic; break;
+                case "static": bodyType = RigidbodyType2D.Static; break;
                 default:
                     throw new ArgumentException($"Unknown body type: {bodyTypeStr}. Use: Dynamic, Kinematic, Static");
             }
-
-            rb.gravityScale = gravityScale;
-            rb.mass = mass;
-#if UNITY_6000_0_OR_NEWER
-            rb.linearDamping = linearDrag;
-            rb.angularDamping = angularDrag;
-#else
-            rb.drag = linearDrag;
-            rb.angularDrag = angularDrag;
-#endif
-
-            if (freezeRotation)
-                rb.constraints = RigidbodyConstraints2D.FreezeRotation;
-            else
-                rb.constraints = RigidbodyConstraints2D.None;
-
-            // Collision detection
-            switch (collisionDetectionStr.ToLower())
+            CollisionDetectionMode2D? detection = null;
+            switch (collisionDetectionStr?.ToLowerInvariant())
             {
-                case "discrete":
-                    rb.collisionDetectionMode = CollisionDetectionMode2D.Discrete;
-                    break;
-                case "continuous":
-                    rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
-                    break;
+                case null: break;
+                case "discrete": detection = CollisionDetectionMode2D.Discrete; break;
+                case "continuous": detection = CollisionDetectionMode2D.Continuous; break;
                 default:
                     throw new ArgumentException(
                         $"Unknown collision detection mode: {collisionDetectionStr}. Use: Discrete, Continuous");
             }
 
+            var go = FindGameObject(targetPath);
+            var rb = go.GetComponent<Rigidbody2D>();
+            bool added = rb == null;
+            if (added)
+            {
+                rb = Undo.AddComponent<Rigidbody2D>(go);
+                if (rb == null)
+                    throw new InvalidOperationException($"Unity refused to add a Rigidbody2D to {go.name} (see the console)");
+            }
+            else
+                RecordUndo(rb, "Setup 2D Physics");
+
+            // A body that was already there keeps every setting the call leaves out. The defaults
+            // are for a new one.
+            bool Has(string key) => added || (p.TryGetValue(key, out var v) && v != null);
+
+            if (bodyType.HasValue) rb.bodyType = bodyType.Value;
+            if (Has("gravity_scale")) rb.gravityScale = GetFloatParam(p, "gravity_scale", 1f);
+            if (Has("mass")) rb.mass = GetFloatParam(p, "mass", 1f);
+#if UNITY_6000_0_OR_NEWER
+            if (Has("linear_drag")) rb.linearDamping = GetFloatParam(p, "linear_drag", 0f);
+            if (Has("angular_drag")) rb.angularDamping = GetFloatParam(p, "angular_drag", 0.05f);
+#else
+            if (Has("linear_drag")) rb.drag = GetFloatParam(p, "linear_drag", 0f);
+            if (Has("angular_drag")) rb.angularDrag = GetFloatParam(p, "angular_drag", 0.05f);
+#endif
+            // Only the rotation: a frozen X or Y position stays frozen.
+            if (Has("freeze_rotation"))
+                rb.constraints = GetBoolParam(p, "freeze_rotation")
+                    ? rb.constraints | RigidbodyConstraints2D.FreezeRotation
+                    : rb.constraints & ~RigidbodyConstraints2D.FreezeRotation;
+            if (detection.HasValue) rb.collisionDetectionMode = detection.Value;
+
             return new Dictionary<string, object>
             {
                 { "success", true },
                 { "gameObject", go.name },
-                { "bodyType", bodyTypeStr },
+                { "added", added },
+                { "bodyType", rb.bodyType.ToString() },
                 { "mass", rb.mass },
                 { "gravityScale", rb.gravityScale },
-                { "freezeRotation", freezeRotation },
-                { "collisionDetection", collisionDetectionStr }
+                { "freezeRotation", (rb.constraints & RigidbodyConstraints2D.FreezeRotation) != 0 },
+                { "collisionDetection", rb.collisionDetectionMode.ToString() }
             };
         }
     }
