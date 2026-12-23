@@ -121,16 +121,16 @@ namespace UnityMcpPro
             { "Sequence",            "Unity.VisualScripting.Sequence" },
         };
 
-        // InvokeMember nodes need specific target type and method name
-        private static readonly Dictionary<string, (string targetType, string methodName)> InvokeMemberMap =
-            new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase)
+        // The method that each InvokeMember node calls.
+        private static readonly Dictionary<string, (Type type, string method, Type[] parameters)> InvokeMemberMap =
+            new Dictionary<string, (Type, string, Type[])>(StringComparer.OrdinalIgnoreCase)
         {
-            { "Debug.Log",           ("UnityEngine.Debug",      "Log") },
-            { "Instantiate",         ("UnityEngine.Object",     "Instantiate") },
-            { "Destroy",             ("UnityEngine.Object",     "Destroy") },
-            { "Transform.Translate", ("UnityEngine.Transform",  "Translate") },
-            { "Input.GetKey",        ("UnityEngine.Input",      "GetKey") },
-            { "Rigidbody.AddForce",  ("UnityEngine.Rigidbody",  "AddForce") },
+            { "Debug.Log",           (typeof(Debug), "Log", new[] { typeof(object) }) },
+            { "Instantiate",         (typeof(UnityEngine.Object), "Instantiate", new[] { typeof(UnityEngine.Object) }) },
+            { "Destroy",             (typeof(UnityEngine.Object), "Destroy", new[] { typeof(UnityEngine.Object) }) },
+            { "Transform.Translate", (typeof(Transform), "Translate", new[] { typeof(Vector3) }) },
+            { "Input.GetKey",        (typeof(Input), "GetKey", new[] { typeof(KeyCode) }) },
+            { "Rigidbody.AddForce",  (typeof(Rigidbody), "AddForce", new[] { typeof(Vector3) }) },
         };
 
         // ───────────────────── command handlers ─────────────────────
@@ -291,47 +291,18 @@ namespace UnityMcpPro
             object unit;
 
             // InvokeMember nodes need special construction
-            if (InvokeMemberMap.TryGetValue(nodeType, out var memberInfo))
+            if (InvokeMemberMap.TryGetValue(nodeType, out var call))
             {
-                var targetTypeObj = Type.GetType(memberInfo.targetType + ", UnityEngine") ??
-                                    Type.GetType(memberInfo.targetType + ", UnityEngine.CoreModule");
-                if (targetTypeObj != null)
-                {
-                    var methods = targetTypeObj.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance)
-                        .Where(m => m.Name == memberInfo.methodName)
-                        .ToArray();
-
-                    if (methods.Length > 0)
-                    {
-                        // Create InvokeMember with the target method
-                        var constructor = unitType.GetConstructors()
-                            .FirstOrDefault(c => c.GetParameters().Length > 0);
-                        if (constructor != null)
-                        {
-                            var paramTypes = constructor.GetParameters();
-                            if (paramTypes.Length == 1 && paramTypes[0].ParameterType == typeof(MethodInfo))
-                            {
-                                unit = constructor.Invoke(new object[] { methods[0] });
-                            }
-                            else
-                            {
-                                unit = Activator.CreateInstance(unitType);
-                            }
-                        }
-                        else
-                        {
-                            unit = Activator.CreateInstance(unitType);
-                        }
-                    }
-                    else
-                    {
-                        unit = Activator.CreateInstance(unitType);
-                    }
-                }
-                else
-                {
-                    unit = Activator.CreateInstance(unitType);
-                }
+                var method = call.type.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance)
+                    .FirstOrDefault(m => m.Name == call.method && !m.IsGenericMethod &&
+                        m.GetParameters().Select(x => x.ParameterType).SequenceEqual(call.parameters));
+                var memberType = FindVSType("Member");
+                var createMember = memberType?.GetConstructor(new[] { typeof(Type), typeof(MethodInfo) });
+                var createUnit = memberType == null ? null : unitType.GetConstructor(new[] { memberType });
+                // Without the method the node would be there and call nothing.
+                if (method == null || createMember == null || createUnit == null)
+                    throw new InvalidOperationException($"Can't create a '{nodeType}' node with this version of Visual Scripting; nothing was added");
+                unit = createUnit.Invoke(new[] { createMember.Invoke(new object[] { call.type, method }) });
             }
             else
             {
@@ -345,17 +316,12 @@ namespace UnityMcpPro
                 positionProp.SetValue(unit, pos);
             }
 
-            // Add unit to graph
-            var unitsProperty = graph.GetType().GetProperty("units");
-            if (unitsProperty != null)
-            {
-                var units = unitsProperty.GetValue(graph);
-                var addMethod = units.GetType().GetMethod("Add");
-                if (addMethod != null)
-                {
-                    addMethod.Invoke(units, new[] { unit });
-                }
-            }
+            var units = Member.Get(graph, "units");
+            var addUnit = units.GetType().GetMethod("Add", new[] { FindVSType("IUnit") ?? unitType })
+                ?? units.GetType().GetMethod("Add");
+            if (addUnit == null)
+                throw new InvalidOperationException("This version of Visual Scripting is not supported: the node could not be added");
+            addUnit.Invoke(units, new[] { unit });
 
             // Generate a node ID for reference
             if (string.IsNullOrEmpty(nodeId))
@@ -443,36 +409,22 @@ namespace UnityMcpPro
             if (inputPort == null)
                 throw new ArgumentException($"Input port '{toPort}' not found on node '{toNodeId}'");
 
-            // Determine if this is a control (flow) or value connection
-            bool isControlPort = IsControlPort(outputPort);
+            if (IsControlPort(outputPort) != IsControlPort(inputPort))
+                throw new ArgumentException($"'{fromPort}' and '{toPort}' can't be connected: one is a flow port and the other a value port");
 
-            if (isControlPort)
+            var canConnect = outputPort.GetType().GetMethod("CanConnectToValid", new[] { inputPort.GetType() });
+            var connect = outputPort.GetType().GetMethod("ConnectToValid", new[] { inputPort.GetType() });
+            if (connect == null)
+                throw new InvalidOperationException("This version of Visual Scripting is not supported: ConnectToValid was not found");
+            try
             {
-                // Connect control ports
-                var connectMethod = outputPort.GetType().GetMethod("ConnectToAny") ??
-                                    outputPort.GetType().GetMethod("Connect");
-                if (connectMethod != null)
-                {
-                    connectMethod.Invoke(outputPort, new[] { inputPort });
-                }
-                else
-                {
-                    throw new InvalidOperationException("Could not find connection method on control output port");
-                }
+                if (canConnect != null && !(bool)canConnect.Invoke(outputPort, new[] { inputPort }))
+                    throw new ArgumentException($"'{fromPort}' can't be connected to '{toPort}' (their types don't fit); nothing was changed");
+                connect.Invoke(outputPort, new[] { inputPort });
             }
-            else
+            catch (TargetInvocationException ex)
             {
-                // Connect value ports — connection goes from input to output in VS
-                var connectMethod = inputPort.GetType().GetMethod("ConnectToAny") ??
-                                    inputPort.GetType().GetMethod("Connect");
-                if (connectMethod != null)
-                {
-                    connectMethod.Invoke(inputPort, new[] { outputPort });
-                }
-                else
-                {
-                    throw new InvalidOperationException("Could not find connection method on value input port");
-                }
+                throw new InvalidOperationException($"Could not connect the nodes: {ex.InnerException?.Message ?? ex.Message}");
             }
 
             EditorUtility.SetDirty(asset);
@@ -601,6 +553,7 @@ namespace UnityMcpPro
 
             // Parse default value
             object parsedDefault = ParseDefaultValue(defaultValue, resolvedType);
+            string note = null;
 
             if (scope.Equals("Graph", StringComparison.OrdinalIgnoreCase))
             {
@@ -610,82 +563,76 @@ namespace UnityMcpPro
                 if (graph == null)
                     throw new InvalidOperationException("Could not access graph");
 
-                var variablesProp = graph.GetType().GetProperty("variables");
-                if (variablesProp != null)
-                {
-                    var variables = variablesProp.GetValue(graph);
-                    // Use the VariableDeclarations collection
-                    var varDeclType = FindVSType("VariableDeclaration");
-                    if (varDeclType != null)
-                    {
-                        var decl = Activator.CreateInstance(varDeclType, new object[] { variableName, parsedDefault });
-                        var typeProp = varDeclType.GetProperty("typeHandle");
-                        if (typeProp != null)
-                        {
-                            // Set via SerializableType if available
-                        }
-
-                        var addMethod = variables.GetType().GetMethod("Set");
-                        if (addMethod != null)
-                        {
-                            addMethod.Invoke(variables, new object[] { variableName, parsedDefault });
-                        }
-                    }
-                    else
-                    {
-                        // Fallback: try Set(name, value) directly
-                        var setMethod = variables.GetType().GetMethod("Set");
-                        if (setMethod != null)
-                        {
-                            setMethod.Invoke(variables, new object[] { variableName, parsedDefault });
-                        }
-                    }
-                }
+                SetVariable(Member.Get(graph, "variables"), variableName, parsedDefault, resolvedType);
+                EditorUtility.SetDirty(asset);
+            }
+            else if (scope.Equals("Scene", StringComparison.OrdinalIgnoreCase))
+            {
+                SetVariable(GetVariables("ActiveScene"), variableName, parsedDefault, resolvedType);
+                UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(UnityEngine.SceneManagement.SceneManager.GetActiveScene());
+                note = "The variable is in the open scene. Save the scene to keep it.";
+            }
+            else if (scope.Equals("Application", StringComparison.OrdinalIgnoreCase))
+            {
+                SetVariable(GetVariables("Application"), variableName, parsedDefault, resolvedType);
+                SaveApplicationVariables();
             }
             else
             {
-                // For Object/Scene/Application scope, use Variables API via reflection
-                var variablesType = FindVSType("Variables");
-                if (variablesType == null)
-                    throw new InvalidOperationException("Could not find Variables type");
-
-                MethodInfo scopeMethod = null;
-                switch (scope.ToLowerInvariant())
-                {
-                    case "application":
-                        scopeMethod = variablesType.GetProperty("Application", BindingFlags.Public | BindingFlags.Static)?.GetGetMethod();
-                        break;
-                    case "scene":
-                        scopeMethod = variablesType.GetMethod("ActiveScene", BindingFlags.Public | BindingFlags.Static);
-                        break;
-                }
-
-                if (scopeMethod != null)
-                {
-                    var declarations = scopeMethod.Invoke(null, null);
-                    if (declarations != null)
-                    {
-                        var setMethod = declarations.GetType().GetMethod("Set");
-                        if (setMethod != null)
-                        {
-                            setMethod.Invoke(declarations, new object[] { variableName, parsedDefault });
-                        }
-                    }
-                }
+                throw new ArgumentException(scope.Equals("Object", StringComparison.OrdinalIgnoreCase)
+                    ? "Object variables belong to a GameObject, which this tool can't name; nothing was changed. Use scope 'Graph' or 'Scene', or set them on the object's Variables component."
+                    : $"Unknown scope: {scope}. Use: Graph, Scene, Application");
             }
 
-            EditorUtility.SetDirty(asset);
             AssetDatabase.SaveAssets();
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "graph_path", graphPath },
                 { "variable_name", variableName },
                 { "variable_type", variableType },
                 { "scope", scope },
-                { "default_value", defaultValue }
+                { "default_value", parsedDefault == null ? null : Convert.ToString(parsedDefault, System.Globalization.CultureInfo.InvariantCulture) }
             };
+            if (note != null) result["message"] = note;
+            return result;
+        }
+
+        private static object GetVariables(string scope)
+            => FindVSType("Variables")?.GetProperty(scope, BindingFlags.Public | BindingFlags.Static)?.GetValue(null)
+                ?? throw new InvalidOperationException($"This version of Visual Scripting is not supported: Variables.{scope} was not found");
+
+        private static void SetVariable(object declarations, string name, object value, Type type)
+        {
+            var set = declarations.GetType().GetMethod("Set", new[] { typeof(string), typeof(object) });
+            var get = declarations.GetType().GetMethod("GetDeclaration", new[] { typeof(string) });
+            if (set == null || get == null)
+                throw new InvalidOperationException("This version of Visual Scripting is not supported: the variable could not be set");
+            set.Invoke(declarations, new[] { name, value });
+
+            // An empty GameObject variable would lose its type, which its value can't tell.
+            var declaration = get.Invoke(declarations, new object[] { name });
+            var handle = FindVSType("SerializableType")?.GetConstructor(new[] { typeof(string) });
+            if (handle != null && declaration.GetType().GetProperty("typeHandle") != null)
+                Member.Set(declaration, "typeHandle", handle.Invoke(new object[] { type.AssemblyQualifiedName }));
+        }
+
+        /// <summary>Visual Scripting loads application variables from this asset; until it exists they are only in memory.</summary>
+        private static void SaveApplicationVariables()
+        {
+            var asset = FindVSType("ApplicationVariables")?.GetProperty("asset", BindingFlags.Public | BindingFlags.Static)
+                ?.GetValue(null) as UnityEngine.Object;
+            if (asset == null)
+                throw new InvalidOperationException("This version of Visual Scripting is not supported: ApplicationVariables.asset was not found");
+            if (!AssetDatabase.Contains(asset))
+            {
+                const string folder = "Assets/Unity.VisualScripting.Generated/Variables/Resources";
+                System.IO.Directory.CreateDirectory(System.IO.Path.Combine(Application.dataPath, "..", folder));
+                AssetDatabase.Refresh();
+                AssetDatabase.CreateAsset(asset, folder + "/ApplicationVariables.asset");
+            }
+            EditorUtility.SetDirty(asset);
         }
 
         private static Type ResolveVariableType(string typeName)
@@ -715,12 +662,12 @@ namespace UnityMcpPro
                 if (type == typeof(bool))       return bool.Parse(value);
                 if (type == typeof(Vector3))    return TypeParser.ParseVector3(value);
             }
-            catch
+            catch (Exception)
             {
-                return GetTypeDefault(type);
+                throw new ArgumentException($"default_value '{value}' is not a {type.Name}; nothing was changed");
             }
 
-            return GetTypeDefault(type);
+            throw new ArgumentException($"A {type.Name} variable can't have a default_value here. Leave it out and assign it in Unity.");
         }
 
         private static object GetTypeDefault(Type type)
