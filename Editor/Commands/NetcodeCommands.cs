@@ -38,114 +38,69 @@ namespace UnityMcpPro
 
             string transport = GetStringParam(p, "transport", "UnityTransport");
             int port = GetIntParam(p, "port", 7777);
-            int maxPlayers = GetIntParam(p, "max_players", 10);
             int tickRate = GetIntParam(p, "tick_rate", 30);
+            if (port < 1 || port > ushort.MaxValue) throw new ArgumentException("port must be 1 to 65535");
+            if (tickRate < 1) throw new ArgumentException("tick_rate must be 1 or more");
 
-            var networkManagerType = FindNetcodeType("NetworkManager");
+            var networkManagerType = FindNetcodeType("Unity.Netcode.NetworkManager");
             if (networkManagerType == null)
                 throw new InvalidOperationException(
                     "Netcode for GameObjects not found. Install 'com.unity.netcode.gameobjects' via Package Manager.");
+            var transportType = FindNetcodeType(transport);
+            if (transportType == null || !typeof(Component).IsAssignableFrom(transportType))
+                throw new ArgumentException($"Transport '{transport}' not found; nothing was changed");
 
             // Find existing NetworkManager or create one
-            var existingManager = FindObjectsByTypeCompat(networkManagerType);
-            GameObject managerGo;
-            Component managerComp;
-
-            if (existingManager.Length > 0)
+            var managerComp = FindObjectsByTypeCompat(networkManagerType).FirstOrDefault() as Component;
+            bool created = managerComp == null;
+            if (created)
             {
-                managerComp = existingManager[0] as Component;
-                managerGo = managerComp.gameObject;
-                RecordUndo(managerGo, "Configure NetworkManager");
+                var newGo = new GameObject("NetworkManager");
+                Undo.RegisterCreatedObjectUndo(newGo, "Create NetworkManager");
+                managerComp = Undo.AddComponent(newGo, networkManagerType);
             }
             else
+                RecordUndo(managerComp, "Configure NetworkManager");
+            var managerGo = managerComp.gameObject;
+
+            var transportComp = managerGo.GetComponent(transportType);
+            bool transportAdded = transportComp == null;
+            if (transportAdded)
+                transportComp = Undo.AddComponent(managerGo, transportType);
+            else
+                RecordUndo(transportComp, "Configure transport");
+
+            // What is already set up keeps the settings that the call leaves out.
+            if (transportAdded || p.ContainsKey("port"))
+                Member.Set(transportComp, "ConnectionData.Port", (ushort)port);
+
+            // Right after AddComponent the config can still be missing.
+            if (Member.Get(managerComp, "NetworkConfig") == null)
             {
-                managerGo = new GameObject("NetworkManager");
-                Undo.RegisterCreatedObjectUndo(managerGo, "Create NetworkManager");
-                managerComp = Undo.AddComponent(managerGo, networkManagerType);
+                var configType = FindNetcodeType("Unity.Netcode.NetworkConfig")
+                    ?? throw new InvalidOperationException("NetworkConfig not found in this version of Netcode for GameObjects");
+                Member.Set(managerComp, "NetworkConfig", Activator.CreateInstance(configType));
             }
+            Member.Set(managerComp, "NetworkConfig.NetworkTransport", transportComp);
+            if (created || p.ContainsKey("tick_rate"))
+                Member.Set(managerComp, "NetworkConfig.TickRate", (uint)tickRate);
 
-            // Add transport
-            var transportType = FindNetcodeType(transport);
-            if (transportType != null)
-            {
-                var transportComp = managerGo.GetComponent(transportType);
-                if (transportComp == null)
-                    transportComp = Undo.AddComponent(managerGo, transportType);
+            EditorUtility.SetDirty(managerComp);
+            EditorUtility.SetDirty(transportComp);
 
-                // Set port via ConnectionData
-                try
-                {
-                    var connectionDataProp = transportType.GetProperty("ConnectionData");
-                    if (connectionDataProp != null)
-                    {
-                        var connectionData = connectionDataProp.GetValue(transportComp);
-                        var portPropInfo = connectionData.GetType().GetProperty("Port");
-                        var portFieldInfo = connectionData.GetType().GetField("Port");
-                        if (portPropInfo != null)
-                            portPropInfo.SetValue(connectionData, (ushort)port);
-                        else if (portFieldInfo != null)
-                            portFieldInfo.SetValue(connectionData, (ushort)port);
-                        connectionDataProp.SetValue(transportComp, connectionData);
-                    }
-                    else
-                    {
-                        // Try direct SetConnectionData method
-                        var setMethod = transportType.GetMethod("SetConnectionData",
-                            new[] { typeof(string), typeof(ushort) });
-                        if (setMethod != null)
-                            setMethod.Invoke(transportComp, new object[] { "127.0.0.1", (ushort)port });
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Debug.LogWarning($"Could not set transport port: {ex.Message}");
-                }
-
-                // Set NetworkConfig.NetworkTransport
-                var configProp = networkManagerType.GetProperty("NetworkConfig") ??
-                                 networkManagerType.GetField("NetworkConfig") as MemberInfo;
-                if (configProp != null)
-                {
-                    object config = null;
-                    if (configProp is PropertyInfo pi2) config = pi2.GetValue(managerComp);
-                    else if (configProp is FieldInfo fi2) config = fi2.GetValue(managerComp);
-
-                    if (config != null)
-                    {
-                        var transportField = config.GetType().GetField("NetworkTransport",
-                            BindingFlags.Instance | BindingFlags.Public);
-                        if (transportField != null)
-                            transportField.SetValue(config, transportComp);
-
-                        // Set tick rate
-                        var tickRateField = config.GetType().GetField("TickRate",
-                            BindingFlags.Instance | BindingFlags.Public);
-                        if (tickRateField != null)
-                            tickRateField.SetValue(config, (uint)tickRate);
-                    }
-                }
-            }
-
-            // Set max players (PlayerPrefab is usually set manually)
-            try
-            {
-                var maxPlayersProp = networkManagerType.GetProperty("MaxConnectedPlayers");
-                if (maxPlayersProp != null && maxPlayersProp.CanWrite)
-                    maxPlayersProp.SetValue(managerComp, maxPlayers);
-            }
-            catch { /* Some versions don't have this property */ }
-
-            EditorUtility.SetDirty(managerGo);
-
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
+                { "created", created },
                 { "gameObject", managerGo.name },
-                { "transport", transport },
-                { "port", port },
-                { "max_players", maxPlayers },
-                { "tick_rate", tickRate }
+                { "transport", Member.Get(managerComp, "NetworkConfig.NetworkTransport").GetType().Name },
+                { "port", (int)(ushort)Member.Get(transportComp, "ConnectionData.Port") },
+                { "tick_rate", Member.Get(managerComp, "NetworkConfig.TickRate") }
             };
+            if (p.ContainsKey("max_players"))
+                result["warning"] = "max_players was not applied: Netcode for GameObjects has no such setting. " +
+                    "To limit players, turn on Connection Approval and refuse connections in NetworkManager.ConnectionApprovalCallback.";
+            return result;
         }
 
         private static object AddNetworkObject(Dictionary<string, object> p)
@@ -159,44 +114,34 @@ namespace UnityMcpPro
             bool autoParentSync = GetBoolParam(p, "auto_object_parent_sync", true);
             bool dontDestroyWithOwner = GetBoolParam(p, "dont_destroy_with_owner", false);
 
-            var networkObjectType = FindNetcodeType("NetworkObject");
+            var networkObjectType = FindNetcodeType("Unity.Netcode.NetworkObject");
             if (networkObjectType == null)
                 throw new InvalidOperationException(
                     "Netcode for GameObjects not found. Install 'com.unity.netcode.gameobjects' via Package Manager.");
 
             var go = FindGameObject(targetPath);
             var networkObj = go.GetComponent(networkObjectType);
+            bool added = networkObj == null;
 
-            if (networkObj == null)
+            if (added)
                 networkObj = Undo.AddComponent(go, networkObjectType);
             else
                 RecordUndo(networkObj, "Configure NetworkObject");
 
-            // Set AutoObjectParentSync
-            try
-            {
-                var autoSyncProp = networkObjectType.GetProperty("AutoObjectParentSync");
-                if (autoSyncProp != null && autoSyncProp.CanWrite)
-                    autoSyncProp.SetValue(networkObj, autoParentSync);
-
-                var dontDestroyProp = networkObjectType.GetProperty("DontDestroyWithOwner");
-                if (dontDestroyProp != null && dontDestroyProp.CanWrite)
-                    dontDestroyProp.SetValue(networkObj, dontDestroyWithOwner);
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"Could not set NetworkObject properties: {ex.Message}");
-            }
-
-            EditorUtility.SetDirty(go);
+            // An object that already had one keeps the setting that the call leaves out.
+            if (added || p.ContainsKey("auto_object_parent_sync"))
+                Member.Set(networkObj, "AutoObjectParentSync", autoParentSync);
+            if (added || p.ContainsKey("dont_destroy_with_owner"))
+                Member.Set(networkObj, "DontDestroyWithOwner", dontDestroyWithOwner);
+            EditorUtility.SetDirty(networkObj);
 
             return new Dictionary<string, object>
             {
                 { "success", true },
                 { "gameObject", go.name },
                 { "path", GetGameObjectPath(go) },
-                { "auto_object_parent_sync", autoParentSync },
-                { "dont_destroy_with_owner", dontDestroyWithOwner }
+                { "auto_object_parent_sync", Member.Get(networkObj, "AutoObjectParentSync") },
+                { "dont_destroy_with_owner", Member.Get(networkObj, "DontDestroyWithOwner") }
             };
         }
 
