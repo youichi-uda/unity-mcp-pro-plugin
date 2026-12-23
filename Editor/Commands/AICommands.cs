@@ -321,12 +321,13 @@ namespace UnityMcpPro
             var result = new Dictionary<string, object>
             {
                 { "success", true },
-                { "message", $"Waypoint path '{name}' created with {waypointStrs.Length} waypoints" },
+                { "message", $"Waypoint path '{name}' created with {waypointStrs.Length} waypoints; its script is not attached yet" },
                 { "gameObject", GetGameObjectPath(parentGo) },
                 { "script_path", scriptPath },
                 { "waypoints", positions },
                 { "loop", loop }
             };
+            AddNextSteps(result, parentGo, scriptPath);
             if (kept != null) result["warning"] = kept;
             return result;
         }
@@ -487,6 +488,7 @@ namespace UnityMcpPro
                 throw new ArgumentException("'target' is required");
 
             var go = FindGameObject(targetPath);
+            var patrolGo = string.IsNullOrEmpty(patrolPath) ? null : FindGameObject(patrolPath);
 
             if (!scriptPath.StartsWith("Assets/"))
                 scriptPath = "Assets/" + scriptPath;
@@ -533,7 +535,7 @@ namespace UnityMcpPro
             var result = new Dictionary<string, object>
             {
                 { "success", true },
-                { "message", $"AI agent configured on '{go.name}'" },
+                { "message", $"NavMeshAgent set up on '{go.name}'; the AI script was created, not attached yet" },
                 { "gameObject", GetGameObjectPath(go) },
                 { "script_path", scriptPath },
                 { "detection_range", detectionRange },
@@ -543,6 +545,8 @@ namespace UnityMcpPro
 
             if (!string.IsNullOrEmpty(patrolPath))
                 result["patrol_path"] = patrolPath;
+            AddNextSteps(result, go, scriptPath, patrolGo == null ? "Set 'patrolPath' to an object with WaypointPath: without it the agent does not patrol."
+                : $"Attach WaypointPath to '{GetGameObjectPath(patrolGo)}' if it has none, then set 'patrolPath' of {names["AIAgent"]} to that object with update_component: without it the agent does not patrol.");
 
             return result;
         }
@@ -820,6 +824,8 @@ namespace UnityMcpPro
                 throw new ArgumentException("Provide either 'waypoint_objects' or 'waypoint_positions'");
 
             var go = FindGameObject(targetPath);
+            var waypointObjectsInScene = (waypointObjects ?? new string[0]).Select(FindGameObject).ToList();
+            var newPositions = (waypointPositions ?? new string[0]).Select(TypeParser.ParseVector3).ToList();
 
             // Add NavMeshAgent if not present
             var agent = go.GetComponent<NavMeshAgent>();
@@ -831,9 +837,8 @@ namespace UnityMcpPro
 
             if (waypointObjects != null && waypointObjects.Length > 0)
             {
-                foreach (string wpPath in waypointObjects)
+                foreach (var wpGo in waypointObjectsInScene)
                 {
-                    var wpGo = FindGameObject(wpPath);
                     waypointList.Add(new Dictionary<string, object>
                     {
                         { "name", wpGo.name },
@@ -850,11 +855,11 @@ namespace UnityMcpPro
 
                 for (int i = 0; i < waypointPositions.Length; i++)
                 {
-                    Vector3 pos = TypeParser.ParseVector3(waypointPositions[i]);
                     var wpGo = new GameObject($"PatrolPoint_{i}");
                     wpGo.transform.SetParent(container.transform);
-                    wpGo.transform.position = pos;
+                    wpGo.transform.position = newPositions[i];
                     Undo.RegisterCreatedObjectUndo(wpGo, "Create Patrol Point");
+                    waypointObjectsInScene.Add(wpGo);
 
                     waypointList.Add(new Dictionary<string, object>
                     {
@@ -872,12 +877,14 @@ namespace UnityMcpPro
             var result = new Dictionary<string, object>
             {
                 { "success", true },
-                { "message", $"Patrol route created for '{go.name}' with {waypointList.Count} waypoints" },
+                { "message", $"{waypointList.Count} waypoints ready for '{go.name}'; the patrol script is not attached yet" },
                 { "gameObject", GetGameObjectPath(go) },
                 { "script_path", scriptPath },
                 { "waypoints", waypointList },
                 { "wait_time", waitTime }
             };
+            AddNextSteps(result, go, scriptPath, "Set 'waypoints' of PatrolBehavior to " +
+                $"[{string.Join(", ", waypointObjectsInScene.Select(w => $"\"{GetGameObjectPath(w)}\""))}] with update_component: without them it does not patrol.");
             if (kept != null) result["warning"] = kept;
             return result;
         }

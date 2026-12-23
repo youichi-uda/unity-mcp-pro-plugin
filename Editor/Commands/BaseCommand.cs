@@ -182,6 +182,18 @@ namespace UnityMcpPro
             return names;
         }
 
+        /// <summary>
+        /// A new script can't be attached until it has compiled, so the answer says what is left to do.
+        /// </summary>
+        protected static void AddNextSteps(Dictionary<string, object> result, GameObject target, string scriptPath, params string[] more)
+        {
+            result["attached"] = false;
+            var steps = new List<string>
+                { $"Wait until the script has compiled, then attach {scriptPath} to '{GetGameObjectPath(target)}' with attach_script." };
+            steps.AddRange(more.Where(s => s != null));
+            result["next_steps"] = steps;
+        }
+
         protected static string RenameTypes(string code, Dictionary<string, string> names)
             => System.Text.RegularExpressions.Regex.Replace(code, @"\b[\p{L}_][\p{L}\p{Nd}_]*\b",
                 m => names.TryGetValue(m.Value, out var name) ? name : m.Value);

@@ -55,16 +55,18 @@ namespace UnityMcpPro
             File.WriteAllText(fullPath, content);
             AssetDatabase.Refresh();
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
-                { "message", $"Health system created and attached to '{go.name}'" },
+                { "message", $"Health system script created for '{go.name}', not attached yet" },
                 { "gameObject", GetGameObjectPath(go) },
                 { "script_path", scriptPath },
                 { "max_health", maxHealth },
                 { "has_shield", hasShield },
                 { "regeneration", regeneration }
             };
+            AddNextSteps(result, go, scriptPath);
+            return result;
         }
 
         private static string GenerateHealthSystemScript(float maxHealth, bool hasShield, bool regeneration, float regenRate)
@@ -708,6 +710,8 @@ namespace UnityMcpPro
                 throw new ArgumentException("'target' is required");
 
             var go = FindGameObject(targetPath);
+            if (!string.IsNullOrEmpty(prefabPath) && AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath) == null)
+                throw new ArgumentException($"No prefab at '{prefabPath}'; nothing was written");
 
             if (!scriptPath.StartsWith("Assets/"))
                 scriptPath = "Assets/" + scriptPath;
@@ -731,7 +735,7 @@ namespace UnityMcpPro
             var result = new Dictionary<string, object>
             {
                 { "success", true },
-                { "message", $"Spawn system created for '{go.name}'" },
+                { "message", $"Spawn system script created for '{go.name}', not attached yet" },
                 { "gameObject", GetGameObjectPath(go) },
                 { "script_path", scriptPath },
                 { "pool_size", poolSize },
@@ -741,6 +745,9 @@ namespace UnityMcpPro
 
             if (!string.IsNullOrEmpty(prefabPath))
                 result["prefab_path"] = prefabPath;
+            AddNextSteps(result, go, scriptPath, string.IsNullOrEmpty(prefabPath)
+                ? $"Set 'prefab' of {names["SpawnSystem"]}: without it nothing spawns."
+                : $"Set 'prefab' of {names["SpawnSystem"]} to '{prefabPath}' with update_component: without it nothing spawns.");
 
             return result;
         }
@@ -1404,16 +1411,18 @@ namespace UnityMcpPro
             File.WriteAllText(fullPath, content);
             AssetDatabase.Refresh();
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
-                { "message", $"Interaction system created for '{go.name}'" },
+                { "message", $"Interaction system script created for '{go.name}', not attached yet" },
                 { "gameObject", GetGameObjectPath(go) },
                 { "script_path", scriptPath },
                 { "interaction_range", interactionRange },
                 { "interaction_key", interactionKey },
                 { "use_new_input_system", useNewInputSystem }
             };
+            AddNextSteps(result, go, scriptPath);
+            return result;
         }
 
         private static string GenerateInteractionSystemScript(float range, string key, bool useNewInput)
