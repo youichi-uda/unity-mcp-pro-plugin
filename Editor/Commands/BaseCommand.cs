@@ -8,6 +8,18 @@ namespace UnityMcpPro
 {
     public abstract class BaseCommand
     {
+        /// <summary>Throws when a script at this path could not use the Input System package.</summary>
+        protected static void RequireInputReference(string scriptPath)
+        {
+            string definition = UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromScriptPath(scriptPath);
+            if (string.IsNullOrEmpty(definition)) return;
+            string text = System.IO.File.ReadAllText(definition);
+            string input = UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName("Unity.InputSystem");
+            if (text.Contains("\"Unity.InputSystem\"") || (!string.IsNullOrEmpty(input) && text.Contains(UnityEditor.AssetDatabase.AssetPathToGUID(input)))) return;
+            throw new System.InvalidOperationException($"The script would belong to {definition}, which does not reference Unity.InputSystem, so it would not compile; nothing was written. " +
+                "Add that reference, or give a script_path outside its folder.");
+        }
+
         protected static object Success(object data = null)
         {
             var result = new Dictionary<string, object>

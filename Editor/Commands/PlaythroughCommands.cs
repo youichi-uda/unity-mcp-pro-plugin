@@ -341,17 +341,6 @@ namespace UnityMcpPro
 #endif
         }
 
-        private static void RequireInputReference(string scriptPath)
-        {
-            string definition = UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromScriptPath(scriptPath);
-            if (string.IsNullOrEmpty(definition)) return;
-            string text = File.ReadAllText(definition);
-            string input = UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName("Unity.InputSystem");
-            if (text.Contains("\"Unity.InputSystem\"") || (!string.IsNullOrEmpty(input) && text.Contains(AssetDatabase.AssetPathToGUID(input)))) return;
-            throw new InvalidOperationException($"The script would belong to {definition}, which does not reference Unity.InputSystem, so it would not compile; nothing was written. " +
-                "Add that reference, or give a script_path outside its folder.");
-        }
-
         private static string GenerateScenario(string className, string name, List<object> steps, Func<string, string> keyName, out bool usesInput)
         {
             // Safe inside a C# string.

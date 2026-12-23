@@ -188,7 +188,7 @@ namespace UnityMcpPro
                     case "none": importer.animationType = ModelImporterAnimationType.None; break;
                     case "legacy": importer.animationType = ModelImporterAnimationType.Legacy; break;
                     case "generic": importer.animationType = ModelImporterAnimationType.Generic; break;
-                    case "humanoid": importer.animationType = ModelImporterAnimationType.Human; break;
+                    case "humanoid": MakeHumanoid(importer); break;
                     default: throw new ArgumentException($"Invalid animation_type: {animType}");
                 }
             }
@@ -225,12 +225,36 @@ namespace UnityMcpPro
 
             importer.SaveAndReimport();
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "path", path },
                 { "message", $"Model import settings updated and reimported: {path}" }
             };
+            string warning = AvatarWarning(path);
+            if (warning != null) result["warning"] = warning;
+            return result;
+        }
+
+        private static void MakeHumanoid(ModelImporter importer)
+        {
+            importer.animationType = ModelImporterAnimationType.Human;
+            // Without an avatar the model can't play humanoid animations.
+            if (importer.avatarSetup == ModelImporterAvatarSetup.NoAvatar)
+                importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+        }
+
+        /// <summary>What is wrong with the avatar of an imported humanoid model, or null.</summary>
+        private static string AvatarWarning(string path)
+        {
+            if (!(AssetImporter.GetAtPath(path) is ModelImporter importer) || importer.animationType != ModelImporterAnimationType.Human) return null;
+            if (importer.avatarSetup == ModelImporterAvatarSetup.CopyFromOther)
+                return importer.sourceAvatar != null ? null : "The model is set to copy its avatar from another one, but none is set. Humanoid animations will not play.";
+            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path))
+                if (asset is Avatar avatar)
+                    return avatar.isValid && avatar.isHuman ? null
+                        : "Unity could not match the bones of this model to a human body, so humanoid animations will not play. Set the bones in the Rig tab > Configure, or use animation_type 'Generic'.";
+            return "The model has no avatar (does it have bones?), so humanoid animations will not play.";
         }
 
         private static object SetAudioImport(Dictionary<string, object> p)
@@ -295,11 +319,10 @@ namespace UnityMcpPro
                 // Normalize is set via SerializedObject
                 var so = new SerializedObject(importer);
                 var normProp = so.FindProperty("m_Normalize");
-                if (normProp != null)
-                {
-                    normProp.boolValue = GetBoolParam(p, "normalize");
-                    so.ApplyModifiedProperties();
-                }
+                if (normProp == null)
+                    throw new InvalidOperationException("This Unity version does not let the plugin change 'normalize'; nothing was reimported.");
+                normProp.boolValue = GetBoolParam(p, "normalize");
+                so.ApplyModifiedProperties();
             }
 
             importer.SaveAndReimport();
@@ -322,6 +345,9 @@ namespace UnityMcpPro
                 throw new ArgumentException("paths is required and must not be empty");
             if (string.IsNullOrEmpty(preset))
                 throw new ArgumentException("preset is required");
+            var group = PlatformOf(platform);
+            if (group != BuildTargetGroup.Unknown && preset.ToLower() is string named && (named == "humanoid_model" || named == "static_mesh"))
+                throw new ArgumentException($"Models have no settings per platform, so preset '{preset}' can't be used with platform. Nothing was changed.");
 
             var results = new List<object>();
             int successCount = 0;
@@ -344,14 +370,17 @@ namespace UnityMcpPro
                         continue;
                     }
 
-                    ApplyPresetToImporter(importer, preset, platform);
+                    ApplyPresetToImporter(importer, preset, group);
                     importer.SaveAndReimport();
 
-                    results.Add(new Dictionary<string, object>
+                    var done = new Dictionary<string, object>
                     {
                         { "path", path },
                         { "success", true }
-                    });
+                    };
+                    string warning = AvatarWarning(path);
+                    if (warning != null) done["warning"] = warning;
+                    results.Add(done);
                     successCount++;
                 }
                 catch (Exception ex)
@@ -376,7 +405,48 @@ namespace UnityMcpPro
             };
         }
 
-        private static void ApplyPresetToImporter(AssetImporter importer, string preset, string platform)
+        private static BuildTargetGroup PlatformOf(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return BuildTargetGroup.Unknown;
+            switch (name.Trim().ToLowerInvariant())
+            {
+                case "standalone": return BuildTargetGroup.Standalone;
+                case "android": return BuildTargetGroup.Android;
+                case "ios": case "iphone": return BuildTargetGroup.iOS;
+                case "webgl": return BuildTargetGroup.WebGL;
+            }
+            throw new ArgumentException($"Unknown platform: {name}. Use Standalone, Android, iOS or WebGL. Nothing was changed.");
+        }
+
+        private static void OverrideTexture(TextureImporter importer, BuildTargetGroup group, int size, TextureImporterCompression compression, bool hd)
+        {
+            if (group == BuildTargetGroup.Unknown) return;
+            // Unity's name of iOS is "iPhone" here.
+            var settings = importer.GetPlatformTextureSettings(group == BuildTargetGroup.iOS ? "iPhone" : group.ToString());
+            settings.overridden = true;
+            settings.maxTextureSize = size;
+            settings.textureCompression = compression;
+            // Automatic picks a format the platform can read, by the compression.
+            settings.format = group == BuildTargetGroup.Android || group == BuildTargetGroup.iOS
+                    ? hd ? TextureImporterFormat.ASTC_4x4 : TextureImporterFormat.ASTC_6x6
+                : group == BuildTargetGroup.Standalone && hd ? TextureImporterFormat.BC7
+                : TextureImporterFormat.Automatic;
+            importer.SetPlatformTextureSettings(settings);
+        }
+
+        private static void OverrideAudio(AudioImporter importer, BuildTargetGroup group, AudioCompressionFormat format, float quality)
+        {
+            if (group == BuildTargetGroup.Unknown) return;
+            string name = group.ToString();
+            var settings = importer.GetOverrideSampleSettings(name);
+            settings.loadType = AudioClipLoadType.CompressedInMemory;
+            settings.compressionFormat = format;
+            settings.quality = quality;
+            if (!importer.SetOverrideSampleSettings(name, settings))
+                throw new InvalidOperationException($"Unity did not take the settings for {name}. Is the module for this platform installed?");
+        }
+
+        private static void ApplyPresetToImporter(AssetImporter importer, string preset, BuildTargetGroup group)
         {
             switch (preset.ToLower())
             {
@@ -388,14 +458,7 @@ namespace UnityMcpPro
                         mobileTex.mipmapEnabled = false;
                         mobileTex.isReadable = false;
 
-                        if (!string.IsNullOrEmpty(platform))
-                        {
-                            var platformSettings = mobileTex.GetPlatformTextureSettings(platform);
-                            platformSettings.overridden = true;
-                            platformSettings.maxTextureSize = 512;
-                            platformSettings.format = TextureImporterFormat.ASTC_6x6;
-                            mobileTex.SetPlatformTextureSettings(platformSettings);
-                        }
+                        OverrideTexture(mobileTex, group, 512, TextureImporterCompression.Compressed, false);
                     }
                     else
                         throw new ArgumentException($"Preset 'mobile_texture' requires a texture asset, got {importer.GetType().Name}");
@@ -411,14 +474,7 @@ namespace UnityMcpPro
                         hdTex.anisoLevel = 4;
                         hdTex.filterMode = FilterMode.Trilinear;
 
-                        if (!string.IsNullOrEmpty(platform))
-                        {
-                            var platformSettings = hdTex.GetPlatformTextureSettings(platform);
-                            platformSettings.overridden = true;
-                            platformSettings.maxTextureSize = 4096;
-                            platformSettings.format = TextureImporterFormat.BC7;
-                            hdTex.SetPlatformTextureSettings(platformSettings);
-                        }
+                        OverrideTexture(hdTex, group, 4096, TextureImporterCompression.CompressedHQ, true);
                     }
                     else
                         throw new ArgumentException($"Preset 'hd_texture' requires a texture asset, got {importer.GetType().Name}");
@@ -427,21 +483,13 @@ namespace UnityMcpPro
                 case "web_audio":
                     if (importer is AudioImporter webAudio)
                     {
+                        OverrideAudio(webAudio, group, group == BuildTargetGroup.WebGL ? AudioCompressionFormat.AAC : AudioCompressionFormat.Vorbis, 0.5f);
                         webAudio.forceToMono = false;
                         var webSettings = webAudio.defaultSampleSettings;
                         webSettings.loadType = AudioClipLoadType.CompressedInMemory;
                         webSettings.compressionFormat = AudioCompressionFormat.Vorbis;
                         webSettings.quality = 0.5f;
                         webAudio.defaultSampleSettings = webSettings;
-
-                        if (!string.IsNullOrEmpty(platform) && platform.ToLower() == "webgl")
-                        {
-                            var platSettings = webAudio.GetOverrideSampleSettings("WebGL");
-                            platSettings.loadType = AudioClipLoadType.CompressedInMemory;
-                            platSettings.compressionFormat = AudioCompressionFormat.AAC;
-                            platSettings.quality = 0.5f;
-                            webAudio.SetOverrideSampleSettings("WebGL", platSettings);
-                        }
                     }
                     else
                         throw new ArgumentException($"Preset 'web_audio' requires an audio asset, got {importer.GetType().Name}");
@@ -450,21 +498,13 @@ namespace UnityMcpPro
                 case "mobile_audio":
                     if (importer is AudioImporter mobileAudio)
                     {
+                        OverrideAudio(mobileAudio, group, group == BuildTargetGroup.WebGL ? AudioCompressionFormat.AAC : AudioCompressionFormat.Vorbis, 0.35f);
                         mobileAudio.forceToMono = true;
                         var mobileSettings = mobileAudio.defaultSampleSettings;
                         mobileSettings.loadType = AudioClipLoadType.CompressedInMemory;
                         mobileSettings.compressionFormat = AudioCompressionFormat.Vorbis;
                         mobileSettings.quality = 0.35f;
                         mobileAudio.defaultSampleSettings = mobileSettings;
-
-                        if (!string.IsNullOrEmpty(platform))
-                        {
-                            var platSettings = mobileAudio.GetOverrideSampleSettings(platform);
-                            platSettings.loadType = AudioClipLoadType.CompressedInMemory;
-                            platSettings.compressionFormat = AudioCompressionFormat.Vorbis;
-                            platSettings.quality = 0.35f;
-                            mobileAudio.SetOverrideSampleSettings(platform, platSettings);
-                        }
                     }
                     else
                         throw new ArgumentException($"Preset 'mobile_audio' requires an audio asset, got {importer.GetType().Name}");
@@ -473,7 +513,7 @@ namespace UnityMcpPro
                 case "humanoid_model":
                     if (importer is ModelImporter humanoidModel)
                     {
-                        humanoidModel.animationType = ModelImporterAnimationType.Human;
+                        MakeHumanoid(humanoidModel);
                         humanoidModel.importAnimation = true;
                         humanoidModel.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription;
                         humanoidModel.isReadable = false;

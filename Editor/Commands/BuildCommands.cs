@@ -98,6 +98,14 @@ namespace UnityMcpPro
             if (scenes.Length == 0)
                 throw new Exception("No scenes in build settings. Use set_build_scenes first.");
 
+            // A build takes the scenes from the disk, without what is not saved yet.
+            for (int i = 0; i < UnityEngine.SceneManagement.SceneManager.sceneCount; i++)
+            {
+                var open = UnityEngine.SceneManagement.SceneManager.GetSceneAt(i);
+                if (open.isDirty && scenes.Contains(open.path))
+                    throw new InvalidOperationException($"{open.path} has changes that are not saved, and the build would not contain them. Nothing was built. Save it with save_scene, then build again.");
+            }
+
             BuildOptions options = BuildOptions.None;
             if (development)
                 options |= BuildOptions.Development;
@@ -107,8 +115,10 @@ namespace UnityMcpPro
             {
                 foreach (var opt in optionsStr.Split(','))
                 {
-                    if (Enum.TryParse<BuildOptions>(opt.Trim(), true, out var parsedOpt))
-                        options |= parsedOpt;
+                    if (opt.Trim().Length == 0) continue;
+                    if (!Enum.TryParse<BuildOptions>(opt.Trim(), true, out var parsedOpt))
+                        throw new ArgumentException($"Unknown build option: {opt.Trim()}. Nothing was built.");
+                    options |= parsedOpt;
                 }
             }
 
@@ -135,6 +145,8 @@ namespace UnityMcpPro
             {
                 if (Enum.TryParse<BuildTargetGroup>(groupStr, true, out var parsed))
                     group = parsed;
+                else
+                    throw new ArgumentException($"Unknown target_group: {groupStr}");
             }
 
             string defines = PlayerSettings.GetScriptingDefineSymbols(NamedBuildTarget.FromBuildTargetGroup(group));
@@ -161,6 +173,8 @@ namespace UnityMcpPro
             {
                 if (Enum.TryParse<BuildTargetGroup>(groupStr, true, out var parsed))
                     group = parsed;
+                else
+                    throw new ArgumentException($"Unknown target_group: {groupStr}");
             }
 
             string result;

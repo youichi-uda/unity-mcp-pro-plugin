@@ -1385,6 +1385,19 @@ namespace UnityMcpPro
             const bool inputSystemOnly = false;
 #endif
             bool useNewInputSystem = GetBoolParam(p, "use_new_input_system", inputSystemOnly);
+            InteractionKey(interactionKey, out _, out _);
+            string inputWarning = null;
+            if (useNewInputSystem)
+            {
+#if !HAS_INPUT_SYSTEM
+                throw new InvalidOperationException("The Input System package (com.unity.inputsystem) is not installed, so the script would not compile; nothing was written. Install it, or pass use_new_input_system: false.");
+#elif !ENABLE_INPUT_SYSTEM
+                inputWarning = "The Input System is turned off in Project Settings > Player > Active Input Handling, so the key does nothing until it is turned on.";
+#endif
+            }
+#if !ENABLE_LEGACY_INPUT_MANAGER
+            else inputWarning = "Input.GetKeyDown throws in this project, because Active Input Handling is set to the Input System only. Use use_new_input_system: true.";
+#endif
             string scriptPath = GetStringParam(p, "script_path", "Assets/Scripts/Systems/InteractionSystem.cs");
 
             if (string.IsNullOrEmpty(targetPath))
@@ -1397,6 +1410,7 @@ namespace UnityMcpPro
             if (!scriptPath.EndsWith(".cs"))
                 scriptPath += ".cs";
 
+            if (useNewInputSystem) RequireInputReference(scriptPath);
             var names = TypeNamesFor(scriptPath, "InteractionSystem", "IInteractable");
             string content = RenameTypes(GenerateInteractionSystemScript(interactionRange, interactionKey, useNewInputSystem), names);
             RefuseTakenTypeNames(names.Values, scriptPath);
@@ -1421,12 +1435,64 @@ namespace UnityMcpPro
                 { "interaction_key", interactionKey },
                 { "use_new_input_system", useNewInputSystem }
             };
+            if (inputWarning != null) result["warning"] = inputWarning;
             AddNextSteps(result, go, scriptPath);
             return result;
         }
 
+        /// <summary>A key by its name in KeyCode, by its name in the Input System, or as it is written on the keyboard.</summary>
+        private static void InteractionKey(string name, out string keyCode, out string binding)
+        {
+            string key = (name ?? "").Trim();
+            if (key.Length == 1 && (key[0] >= 'a' && key[0] <= 'z' || key[0] >= 'A' && key[0] <= 'Z'))
+            {
+                keyCode = key.ToUpperInvariant();
+                binding = "<Keyboard>/" + key.ToLowerInvariant();
+                return;
+            }
+            string plain = key.ToLowerInvariant().Replace(" ", "").Replace("_", "");
+            string digit = plain.Replace("alpha", "").Replace("digit", "");
+            if (digit.Length == 1 && digit[0] >= '0' && digit[0] <= '9')
+            {
+                keyCode = "Alpha" + digit;
+                binding = "<Keyboard>/" + digit;
+                return;
+            }
+            if (plain.Length > 1 && plain[0] == 'f' && int.TryParse(plain.Substring(1), out int number) && number >= 1 && number <= 12)
+            {
+                keyCode = "F" + number;
+                binding = "<Keyboard>/f" + number;
+                return;
+            }
+            switch (plain)
+            {
+                case "space": case "spacebar": keyCode = "Space"; binding = "<Keyboard>/space"; return;
+                case "return": case "enter": keyCode = "Return"; binding = "<Keyboard>/enter"; return;
+                case "tab": keyCode = "Tab"; binding = "<Keyboard>/tab"; return;
+                case "escape": case "esc": keyCode = "Escape"; binding = "<Keyboard>/escape"; return;
+                case "backspace": keyCode = "Backspace"; binding = "<Keyboard>/backspace"; return;
+                case "delete": keyCode = "Delete"; binding = "<Keyboard>/delete"; return;
+                case "shift": case "leftshift": keyCode = "LeftShift"; binding = "<Keyboard>/leftShift"; return;
+                case "rightshift": keyCode = "RightShift"; binding = "<Keyboard>/rightShift"; return;
+                case "ctrl": case "control": case "leftctrl": case "leftcontrol": keyCode = "LeftControl"; binding = "<Keyboard>/leftCtrl"; return;
+                case "rightctrl": case "rightcontrol": keyCode = "RightControl"; binding = "<Keyboard>/rightCtrl"; return;
+                case "alt": case "leftalt": keyCode = "LeftAlt"; binding = "<Keyboard>/leftAlt"; return;
+                case "rightalt": keyCode = "RightAlt"; binding = "<Keyboard>/rightAlt"; return;
+                case "up": case "uparrow": keyCode = "UpArrow"; binding = "<Keyboard>/upArrow"; return;
+                case "down": case "downarrow": keyCode = "DownArrow"; binding = "<Keyboard>/downArrow"; return;
+                case "left": case "leftarrow": keyCode = "LeftArrow"; binding = "<Keyboard>/leftArrow"; return;
+                case "right": case "rightarrow": keyCode = "RightArrow"; binding = "<Keyboard>/rightArrow"; return;
+                case "mouse0": case "leftmouse": keyCode = "Mouse0"; binding = "<Mouse>/leftButton"; return;
+                case "mouse1": case "rightmouse": keyCode = "Mouse1"; binding = "<Mouse>/rightButton"; return;
+                case "mouse2": case "middlemouse": keyCode = "Mouse2"; binding = "<Mouse>/middleButton"; return;
+            }
+            throw new ArgumentException($"Unknown interaction_key: {name}. Use a letter, a digit, F1 to F12, Space, Enter, Tab, Escape, Backspace, Delete, " +
+                "LeftShift, LeftCtrl, LeftAlt (or Right...), UpArrow, DownArrow, LeftArrow, RightArrow, Mouse0, Mouse1 or Mouse2. Nothing was written.");
+        }
+
         private static string GenerateInteractionSystemScript(float range, string key, bool useNewInput)
         {
+            InteractionKey(key, out string keyCode, out string binding);
             var sb = new StringBuilder();
 
             sb.AppendLine("using System.Collections.Generic;");
@@ -1466,7 +1532,7 @@ namespace UnityMcpPro
             sb.AppendLine("    #region Serialized Fields");
             sb.AppendLine();
             sb.AppendLine("    [Header(\"Detection\")]");
-            sb.AppendLine($"    [SerializeField] private float interactionRange = {range}f;");
+            sb.AppendLine($"    [SerializeField] private float interactionRange = {range.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}f;");
             sb.AppendLine("    [SerializeField] private LayerMask interactableLayer = ~0;");
             sb.AppendLine("    [SerializeField] private int maxDetectedObjects = 10;");
             sb.AppendLine();
@@ -1474,13 +1540,13 @@ namespace UnityMcpPro
             if (!useNewInput)
             {
                 sb.AppendLine("    [Header(\"Input\")]");
-                sb.AppendLine($"    [SerializeField] private KeyCode interactionKey = KeyCode.{key};");
+                sb.AppendLine($"    [SerializeField] private KeyCode interactionKey = KeyCode.{keyCode};");
                 sb.AppendLine();
             }
             else
             {
                 sb.AppendLine("    [Header(\"Input\")]");
-                sb.AppendLine("    [SerializeField] private InputAction interactAction;");
+                sb.AppendLine($"    [SerializeField] private InputAction interactAction = new InputAction(\"Interact\", InputActionType.Button, \"{binding}\");");
                 sb.AppendLine();
             }
 
