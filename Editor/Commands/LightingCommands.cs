@@ -106,6 +106,8 @@ namespace UnityMcpPro
         {
             string matPath = GetStringParam(p, "material_path");
             string proceduralColorStr = GetStringParam(p, "procedural_color");
+            ThrowIfPlaying("set_skybox");
+            string created = null;
 
             if (!string.IsNullOrEmpty(matPath))
             {
@@ -116,25 +118,34 @@ namespace UnityMcpPro
             }
             else if (!string.IsNullOrEmpty(proceduralColorStr))
             {
-                // Create or reuse procedural skybox
-                var skyMat = RenderSettings.skybox;
-                if (skyMat == null || skyMat.shader.name != "Skybox/Procedural")
+                var color = TypeParser.ParseColor(proceduralColorStr);
+                // Always a new material: the sky in use can be the one built into Unity, which is
+                // never saved, or one that other scenes use as well.
+                var current = RenderSettings.skybox;
+                Material skyMat;
+                if (current != null && current.shader.name == "Skybox/Procedural") skyMat = new Material(current);
+                else
                 {
                     var shader = Shader.Find("Skybox/Procedural");
                     if (shader == null)
                         throw new Exception("Skybox/Procedural shader not found");
                     skyMat = new Material(shader);
-                    RenderSettings.skybox = skyMat;
                 }
-
-                var color = TypeParser.ParseColor(proceduralColorStr);
+                skyMat.hideFlags = HideFlags.None;
                 skyMat.SetColor("_SkyTint", color);
+                created = AssetDatabase.GenerateUniqueAssetPath("Assets/ProceduralSkybox.mat");
+                AssetDatabase.CreateAsset(skyMat, created);
+                AssetDatabase.SaveAssets();
+                RenderSettings.skybox = skyMat;
             }
+            else throw new ArgumentException("material_path or procedural_color is required");
+            UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(UnityEngine.SceneManagement.SceneManager.GetActiveScene());
 
             return new Dictionary<string, object>
             {
                 { "success", true },
-                { "skybox", RenderSettings.skybox != null ? RenderSettings.skybox.name : "none" }
+                { "skybox", RenderSettings.skybox != null ? RenderSettings.skybox.name : "none" },
+                { "createdMaterial", created }
             };
         }
 

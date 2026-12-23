@@ -150,8 +150,9 @@ namespace UnityMcpPro
             string shapeStr = GetStringParam(p, "shape");
             if (!string.IsNullOrEmpty(shapeStr))
             {
-                if (Enum.TryParse<NavMeshObstacleShape>(shapeStr, true, out var shape))
-                    obstacle.shape = shape;
+                if (!Enum.TryParse<NavMeshObstacleShape>(shapeStr, true, out var shape))
+                    throw new ArgumentException($"Unknown shape: {shapeStr}. Use Capsule or Box.");
+                obstacle.shape = shape;
             }
 
             if (p.ContainsKey("carve"))
@@ -186,34 +187,43 @@ namespace UnityMcpPro
             if (linkType == null)
                 throw new InvalidOperationException("NavMeshLink not found. Install 'AI Navigation' package.");
 
-            var link = Undo.AddComponent(go, linkType);
+            // Both are looked up before anything is added.
+            var start = string.IsNullOrEmpty(startPath) ? null : FindGameObject(startPath).transform;
+            var end = string.IsNullOrEmpty(endPath) ? null : FindGameObject(endPath).transform;
 
-            if (!string.IsNullOrEmpty(startPath))
+            var link = Undo.AddComponent(go, linkType);
+            // AI Navigation 1.x has only points, 2.x follows the two objects.
+            bool follows = Member.TypeOf(linkType, "startTransform") != null;
+            void SetPoint(string side, Transform to)
             {
-                var startGo = FindGameObject(startPath);
-                var prop = linkType.GetProperty("startTransform");
-                prop?.SetValue(link, startGo.transform);
+                if (to == null) return;
+                if (follows) Member.Set(link, side + "Transform", to);
+                // A link ignores the scale of its object.
+                else Member.Set(link, side + "Point", Quaternion.Inverse(go.transform.rotation) * (to.position - go.transform.position));
             }
-            if (!string.IsNullOrEmpty(endPath))
-            {
-                var endGo = FindGameObject(endPath);
-                var prop = linkType.GetProperty("endTransform");
-                prop?.SetValue(link, endGo.transform);
-            }
+            SetPoint("start", start);
+            SetPoint("end", end);
 
             bool bidirectional = true;
             if (p.ContainsKey("bidirectional"))
                 bidirectional = GetBoolParam(p, "bidirectional", true);
 
-            var biProp = linkType.GetProperty("bidirectional");
-            biProp?.SetValue(link, bidirectional);
+            Member.Set(link, "bidirectional", bidirectional);
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "gameObject", go.name },
+                { "start", start != null ? GetGameObjectPath(start.gameObject) : null },
+                { "end", end != null ? GetGameObjectPath(end.gameObject) : null },
+                { "followsObjects", follows },
                 { "biDirectional", bidirectional }
             };
+            if (start == null || end == null)
+                result["warning"] = "Without both start_point and end_point the missing side stays at its default, close to the object itself.";
+            else if (!follows)
+                result["message"] = "This version of AI Navigation stores fixed points: call this again on a new object if the start or the end moves.";
+            return result;
         }
 
         private static object GetNavMeshInfo(Dictionary<string, object> p)

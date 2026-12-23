@@ -442,72 +442,81 @@ namespace UnityMcpPro
             if (container == null)
                 throw new ArgumentException($"No SplineContainer found on: {target}");
 
+            shape = shape.ToLowerInvariant();
+            if (shape != "tube" && shape != "flat" && shape != "rail")
+                throw new ArgumentException($"Unknown shape: {shape}. Use tube, flat or rail.");
+            if (width <= 0 || segments < 1) throw new ArgumentException("width must be more than 0 and segments 1 or more");
+            Material material = null;
+            if (!string.IsNullOrEmpty(materialPath))
+            {
+                material = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
+                if (material == null) throw new ArgumentException($"Material not found at: {materialPath}. Nothing was made.");
+            }
+            float length = Convert.ToSingle(_splineContainerType.GetMethod("CalculateLength", Type.EmptyTypes).Invoke(container, null));
+            if (length <= 0) throw new ArgumentException("The spline has no length. It needs at least 2 knots at different places.");
+
             RecordUndo(go, "Extrude Spline Mesh");
 
-            bool usedSplineExtrude = false;
+            // SplineExtrude only makes round tubes.
+            bool usedSplineExtrude = shape == "tube";
+            if (usedSplineExtrude && _splineExtrudeType == null)
+                throw new InvalidOperationException("This version of the Splines package has no SplineExtrude component, so a tube can't be made. Use flat or rail.");
+            string removed = null;
 
-            // Try to use SplineExtrude component if available
-            if (_splineExtrudeType != null)
+            if (usedSplineExtrude)
             {
-                try
-                {
-                    var extrude = go.GetComponent(_splineExtrudeType);
-                    if (extrude == null)
-                        extrude = Undo.AddComponent(go, _splineExtrudeType);
-
-                    // Set segments
-                    var segmentsProp = _splineExtrudeType.GetProperty("Segments")
-                        ?? _splineExtrudeType.GetProperty("SegmentCount");
-                    segmentsProp?.SetValue(extrude, segments);
-
-                    // Set radius/width
-                    var radiusProp = _splineExtrudeType.GetProperty("Radius");
-                    radiusProp?.SetValue(extrude, width);
-
-                    // Rebuild
-                    var rebuildMethod = _splineExtrudeType.GetMethod("Rebuild");
-                    rebuildMethod?.Invoke(extrude, null);
-
-                    usedSplineExtrude = true;
-                }
-                catch
-                {
-                    usedSplineExtrude = false;
-                }
+                var extrude = go.GetComponent(_splineExtrudeType);
+                if (extrude == null) extrude = Undo.AddComponent(go, _splineExtrudeType);
+                RecordUndo(extrude, "Extrude Spline Mesh");
+                // The names start with a small letter in the first versions of the package.
+                void SetExtrude(string name, object value)
+                    => Member.Set(extrude, Member.TypeOf(_splineExtrudeType, name) != null ? name : char.ToLowerInvariant(name[0]) + name.Substring(1), value);
+                SetExtrude("Container", container);
+                SetExtrude("Radius", width * 0.5f);
+                SetExtrude("SegmentsPerUnit", segments / length);
+                _splineExtrudeType.GetMethod("Rebuild").Invoke(extrude, null);
+                EditorUtility.SetDirty(extrude);
             }
-
-            // Fallback: generate mesh manually
-            if (!usedSplineExtrude)
+            else
             {
-                var spline = GetSplineFromContainer(container);
-                var mesh = GenerateMeshAlongSpline(spline, shape, width, segments);
+                var mesh = GenerateMeshAlongSpline((Component)container, shape, width, segments);
+
+                // It would overwrite this mesh with a tube at the next change of the spline.
+                var old = _splineExtrudeType != null ? go.GetComponent(_splineExtrudeType) : null;
+                if (old != null)
+                {
+                    Undo.DestroyObjectImmediate(old);
+                    removed = "SplineExtrude";
+                }
 
                 var mf = go.GetComponent<MeshFilter>();
                 if (mf == null) mf = Undo.AddComponent<MeshFilter>(go);
+                RecordUndo(mf, "Extrude Spline Mesh");
                 mf.sharedMesh = mesh;
-
-                var mr = go.GetComponent<MeshRenderer>();
-                if (mr == null) mr = Undo.AddComponent<MeshRenderer>(go);
             }
 
-            // Apply material
-            if (!string.IsNullOrEmpty(materialPath))
+            var renderer = go.GetComponent<MeshRenderer>();
+            if (renderer == null) renderer = Undo.AddComponent<MeshRenderer>(go);
+            RecordUndo(renderer, "Extrude Spline Mesh");
+            if (material != null) renderer.sharedMaterial = material;
+            else if (renderer.sharedMaterial == null)
             {
-                var mat = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
-                if (mat != null)
-                {
-                    var renderer = go.GetComponent<MeshRenderer>();
-                    if (renderer != null)
-                        renderer.sharedMaterial = mat;
-                }
+                var pipeline = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline;
+                renderer.sharedMaterial = pipeline != null ? pipeline.defaultMaterial : AssetDatabase.GetBuiltinExtraResource<Material>("Default-Material.mat");
             }
 
             EditorUtility.SetDirty(go);
+            var made = go.GetComponent<MeshFilter>();
+            int vertexCount = made != null && made.sharedMesh != null ? made.sharedMesh.vertexCount : 0;
+            if (vertexCount == 0)
+                throw new InvalidOperationException($"The mesh on {go.name} came out empty. Check that the spline has at least 2 knots at different places.");
 
             return new Dictionary<string, object>
             {
                 { "success", true },
                 { "gameObject", go.name },
+                { "vertexCount", vertexCount },
+                { "removedComponent", removed },
                 { "shape", shape },
                 { "width", width },
                 { "segments", segments },
@@ -537,49 +546,22 @@ namespace UnityMcpPro
             throw new InvalidOperationException("Failed to get Spline from SplineContainer");
         }
 
-        private static Mesh GenerateMeshAlongSpline(object spline, string shape, float width, int segments)
+        private static Mesh GenerateMeshAlongSpline(Component container, string shape, float width, int segments)
         {
             var mesh = new Mesh();
             mesh.name = "SplineExtrudedMesh";
 
-            var countProp = _splineType.GetProperty("Count");
-            int knotCount = countProp != null ? (int)countProp.GetValue(spline) : 0;
-            if (knotCount < 2)
-                throw new ArgumentException("Spline must have at least 2 knots to extrude a mesh");
-
-            // Sample positions along the spline using knot positions
-            var indexer = _splineType.GetProperty("Item");
-            var posField = _bezierKnotType.GetField("Position");
-
-            var positions = new List<Vector3>();
-            for (int i = 0; i < knotCount; i++)
-            {
-                var knot = indexer?.GetValue(spline, new object[] { i });
-                var pos = posField?.GetValue(knot);
-                if (pos != null)
-                {
-                    var xf = pos.GetType().GetField("x");
-                    var yf = pos.GetType().GetField("y");
-                    var zf = pos.GetType().GetField("z");
-                    float x = Convert.ToSingle(xf.GetValue(pos));
-                    float y = Convert.ToSingle(yf.GetValue(pos));
-                    float z = Convert.ToSingle(zf.GetValue(pos));
-                    positions.Add(new Vector3(x, y, z));
-                }
-            }
-
-            // Interpolate to get enough segments
+            // Points on the curve itself, not on straight lines between the knots.
+            var evaluate = _splineContainerType.GetMethod("EvaluatePosition", new[] { typeof(float) })
+                ?? throw new MissingMethodException("SplineContainer", "EvaluatePosition");
             var sampledPoints = new List<Vector3>();
-            for (int i = 0; i < positions.Count - 1; i++)
+            for (int i = 0; i <= segments; i++)
             {
-                int segPerSpan = Mathf.Max(1, segments / (positions.Count - 1));
-                for (int j = 0; j < segPerSpan; j++)
-                {
-                    float t = (float)j / segPerSpan;
-                    sampledPoints.Add(Vector3.Lerp(positions[i], positions[i + 1], t));
-                }
+                object at = evaluate.Invoke(container, new object[] { (float)i / segments });
+                sampledPoints.Add(container.transform.InverseTransformPoint(new Vector3(
+                    Convert.ToSingle(Member.Get(at, "x")), Convert.ToSingle(Member.Get(at, "y")), Convert.ToSingle(Member.Get(at, "z")))));
             }
-            sampledPoints.Add(positions[positions.Count - 1]);
+            bool closed = segments > 2 && (sampledPoints[0] - sampledPoints[segments]).sqrMagnitude < 0.000001f;
 
             var vertices = new List<Vector3>();
             var triangles = new List<int>();
@@ -587,29 +569,16 @@ namespace UnityMcpPro
 
             int crossSectionVerts;
 
-            switch (shape.ToLower())
-            {
-                case "tube":
-                    crossSectionVerts = 8;
-                    break;
-                case "rail":
-                    crossSectionVerts = 4;
-                    break;
-                default: // flat
-                    crossSectionVerts = 2;
-                    break;
-            }
+            crossSectionVerts = shape == "rail" ? 4 : 2;
 
             float halfWidth = width * 0.5f;
 
             for (int i = 0; i < sampledPoints.Count; i++)
             {
                 Vector3 point = sampledPoints[i];
-                Vector3 forward = Vector3.forward;
-                if (i < sampledPoints.Count - 1)
-                    forward = (sampledPoints[i + 1] - point).normalized;
-                else if (i > 0)
-                    forward = (point - sampledPoints[i - 1]).normalized;
+                // The direction between the neighbours, so that the pieces meet without a step.
+                int last = sampledPoints.Count - 1;
+                Vector3 forward = (sampledPoints[i < last ? i + 1 : closed ? 1 : last] - sampledPoints[i > 0 ? i - 1 : closed ? last - 1 : 0]).normalized;
 
                 if (forward.sqrMagnitude < 0.001f) forward = Vector3.forward;
 
@@ -620,17 +589,7 @@ namespace UnityMcpPro
 
                 float vCoord = (float)i / (sampledPoints.Count - 1);
 
-                if (shape.ToLower() == "tube")
-                {
-                    for (int j = 0; j < crossSectionVerts; j++)
-                    {
-                        float angle = (float)j / crossSectionVerts * Mathf.PI * 2f;
-                        Vector3 offset = right * Mathf.Cos(angle) * halfWidth + up * Mathf.Sin(angle) * halfWidth;
-                        vertices.Add(point + offset);
-                        uvs.Add(new Vector2((float)j / crossSectionVerts, vCoord));
-                    }
-                }
-                else if (shape.ToLower() == "rail")
+                if (shape == "rail")
                 {
                     vertices.Add(point - right * halfWidth);
                     vertices.Add(point - right * halfWidth + up * width);
@@ -660,9 +619,8 @@ namespace UnityMcpPro
                     int currentNext = (i + 1) * crossSectionVerts + j;
                     int nextNext = (i + 1) * crossSectionVerts + (j + 1) % crossSectionVerts;
 
-                    // For flat shape, only connect left-right, not wrap around
-                    if (shape.ToLower() == "flat" && j >= crossSectionVerts - 1) continue;
-                    if (shape.ToLower() == "rail" && j >= crossSectionVerts - 1) continue;
+                    // Only connect left-right, not wrap around
+                    if (j >= crossSectionVerts - 1) continue;
 
                     triangles.Add(current);
                     triangles.Add(currentNext);

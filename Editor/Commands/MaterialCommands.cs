@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -45,6 +47,19 @@ namespace UnityMcpPro
             shaderName = shader.name;
 
             var mat = new Material(shader);
+            var props = GetDictParam(p, "properties");
+            var applied = new List<object>();
+            try
+            {
+                if (props != null)
+                    foreach (var kvp in props)
+                        applied.AddRange(ApplyMaterialProperty(mat, kvp.Key, kvp.Value));
+            }
+            catch
+            {
+                UnityEngine.Object.DestroyImmediate(mat);
+                throw;
+            }
 
             var dir = System.IO.Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir) && !AssetDatabase.IsValidFolder(dir))
@@ -54,21 +69,14 @@ namespace UnityMcpPro
             }
 
             AssetDatabase.CreateAsset(mat, path);
-
-            var props = GetDictParam(p, "properties");
-            if (props != null)
-            {
-                foreach (var kvp in props)
-                    ApplyMaterialProperty(mat, kvp.Key, kvp.Value);
-                EditorUtility.SetDirty(mat);
-                AssetDatabase.SaveAssets();
-            }
+            AssetDatabase.SaveAssets();
 
             return new Dictionary<string, object>
             {
                 { "success", true },
                 { "path", path },
                 { "shader", shaderName },
+                { "propertiesSet", applied },
                 { "shaderSubstituted", !string.IsNullOrEmpty(requested) && requested != shaderName }
             };
         }
@@ -150,11 +158,13 @@ namespace UnityMcpPro
                 throw new ArgumentException($"Material not found at: {path}");
 
             Undo.RecordObject(mat, "MCP: Set Material Property");
-            ApplyMaterialProperty(mat, property, p["value"], type);
+            var applied = ApplyMaterialProperty(mat, property, p["value"], type);
             EditorUtility.SetDirty(mat);
             AssetDatabase.SaveAssets();
 
-            return Success($"Set {property} on {mat.name}");
+            var result = (Dictionary<string, object>)Success($"Set {string.Join(" and ", applied)} on {mat.name}");
+            result["propertiesSet"] = applied;
+            return result;
         }
 
         private static object AssignMaterial(Dictionary<string, object> p)
@@ -270,48 +280,63 @@ namespace UnityMcpPro
             };
         }
 
-        private static void ApplyMaterialProperty(Material mat, string property, object value, string typeHint = null)
+        // The same thing under the name of the Built-in shaders and of URP / HDRP.
+        private static readonly string[,] OtherNames =
         {
-            string strVal = value?.ToString() ?? "";
+            { "_Color", "_BaseColor" }, { "_MainTex", "_BaseMap" }, { "_MainTex", "_BaseColorMap" }, { "_Glossiness", "_Smoothness" }
+        };
 
-            if (typeHint != null)
+        /// <summary>Sets one property and gives the names that were set. Throws when nothing would change.</summary>
+        private static List<object> ApplyMaterialProperty(Material mat, string property, object value, string typeHint = null)
+        {
+            var names = new List<object>();
+            if (mat.HasProperty(property)) names.Add(property);
+            for (int i = 0; i < OtherNames.GetLength(0); i++)
             {
-                switch (typeHint.ToLower())
-                {
-                    case "color":
-                        mat.SetColor(property, TypeParser.ParseColor(strVal));
-                        return;
-                    case "float":
-                        mat.SetFloat(property, Convert.ToSingle(value));
-                        return;
-                    case "vector":
-                        mat.SetVector(property, TypeParser.ParseVector4(strVal));
-                        return;
-                    case "texture":
-                        var tex = AssetDatabase.LoadAssetAtPath<Texture>(strVal);
-                        if (tex != null) mat.SetTexture(property, tex);
-                        return;
-                    case "int":
-                        mat.SetInt(property, Convert.ToInt32(value));
-                        return;
-                }
+                // URP keeps a hidden _Color that nothing draws with, so the real one is set as well.
+                if (OtherNames[i, 0] == property && mat.HasProperty(OtherNames[i, 1])) names.Add(OtherNames[i, 1]);
+                else if (OtherNames[i, 1] == property && names.Count == 0 && mat.HasProperty(OtherNames[i, 0])) names.Add(OtherNames[i, 0]);
             }
+            var shader = mat.shader;
+            if (names.Count == 0)
+                throw new ArgumentException($"Shader '{shader.name}' has no property '{property}'; nothing was changed. See get_material_properties for the names.");
 
-            if (mat.HasProperty(property))
+            string strVal = Convert.ToString(value is List<object> list
+                ? string.Join(",", list.Select(v => Convert.ToString(v, CultureInfo.InvariantCulture))) : value, CultureInfo.InvariantCulture) ?? "";
+            string hint = (typeHint ?? "").ToLowerInvariant();
+            foreach (string name in names)
             {
-                if (strVal.StartsWith("Color(") || strVal.StartsWith("#"))
-                    mat.SetColor(property, TypeParser.ParseColor(strVal));
-                else if (strVal.StartsWith("Vector"))
-                    mat.SetVector(property, TypeParser.ParseVector4(strVal));
-                else if (float.TryParse(strVal, System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out float f))
-                    mat.SetFloat(property, f);
-                else
+                int index = shader.FindPropertyIndex(name);
+                var type = shader.GetPropertyType(index);
+                bool number = type == ShaderPropertyType.Float || type == ShaderPropertyType.Range || type == ShaderPropertyType.Int;
+                bool texture = type == ShaderPropertyType.Texture;
+                if (hint.Length > 0 && (hint == "texture") != texture || (hint == "float" || hint == "int") && !number || (hint == "color" || hint == "vector") && number)
+                    throw new ArgumentException($"{name} is of type {type}, not {typeHint}; nothing was changed.");
+
+                if (texture)
                 {
+                    if (strVal.Length == 0 || strVal == "none" || strVal == "null") { mat.SetTexture(name, null); continue; }
                     var tex = AssetDatabase.LoadAssetAtPath<Texture>(strVal);
-                    if (tex != null) mat.SetTexture(property, tex);
+                    if (tex == null)
+                        throw new ArgumentException($"Texture not found at: {strVal}. {name} was not changed.");
+                    var wanted = shader.GetPropertyTextureDimension(index);
+                    if (wanted != TextureDimension.Any && tex.dimension != wanted)
+                        throw new ArgumentException($"{name} needs a texture of type {wanted}, but {strVal} is {tex.dimension}. It was not changed.");
+                    mat.SetTexture(name, tex);
                 }
+                else if (number)
+                {
+                    float f;
+                    if (value is bool on) f = on ? 1 : 0;
+                    else if (!float.TryParse(strVal, NumberStyles.Float, CultureInfo.InvariantCulture, out f))
+                        throw new ArgumentException($"{name} needs a number, not '{strVal}'; it was not changed.");
+                    if (type == ShaderPropertyType.Int) mat.SetInteger(name, Mathf.RoundToInt(f));
+                    else mat.SetFloat(name, f);
+                }
+                else if (type == ShaderPropertyType.Color) mat.SetColor(name, TypeParser.ParseColor(strVal));
+                else mat.SetVector(name, TypeParser.ParseVector4(strVal));
             }
+            return names;
         }
 
         private static string GetUnlitShaderTemplate(string name)

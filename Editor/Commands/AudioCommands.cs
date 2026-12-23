@@ -150,8 +150,8 @@ namespace UnityMcpPro
                 var warnings = new List<string>();
                 foreach (var listener in existing)
                 {
-                    if (listener.gameObject != go)
-                        warnings.Add($"Existing AudioListener on {listener.gameObject.name}");
+                    if (listener.gameObject != go && listener.isActiveAndEnabled)
+                        warnings.Add(GetGameObjectPath(listener.gameObject));
                 }
 
                 if (warnings.Count > 0)
@@ -160,17 +160,21 @@ namespace UnityMcpPro
                     {
                         { "success", true },
                         { "gameObject", go.name },
-                        { "warning", $"Multiple AudioListeners: {string.Join(", ", warnings)}" }
+                        { "added", false },
+                        { "hasListener", go.GetComponent<AudioListener>() != null },
+                        { "warning", (go.GetComponent<AudioListener>() != null ? $"{go.name} has an AudioListener, and so has " : "No AudioListener was added, because there is already one on ") +
+                            string.Join(", ", warnings) + $". A scene works with exactly one. To hear from {go.name}, remove the other one first." }
                     };
                 }
             }
 
-            if (go.GetComponent<AudioListener>() == null)
-                Undo.AddComponent<AudioListener>(go);
+            bool added = go.GetComponent<AudioListener>() == null;
+            if (added) Undo.AddComponent<AudioListener>(go);
 
             return new Dictionary<string, object>
             {
                 { "success", true },
+                { "added", added },
                 { "gameObject", go.name }
             };
         }

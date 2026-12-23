@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using UnityEngine.Rendering;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -277,12 +279,12 @@ namespace UnityMcpPro
             var shape = ps.shape;
             var renderer = go.GetComponent<ParticleSystemRenderer>();
 
-            // Pipeline-appropriate particle material ("Particles/Standard Unlit" is magenta
-            // in URP). Assigning .material in edit mode also leaked an instance.
-            if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline != null)
-                ParticleCommands.ApplyUrpParticleMaterial(renderer);
-            else
-                renderer.sharedMaterial = new Material(Shader.Find("Particles/Standard Unlit"));
+            string warning = ParticleCommands.ApplyDefaultMaterial(renderer);
+
+            // Particles leave along the Z axis: down for rain and snow, up for the others.
+            // The Y and Z of the boxes below are swapped by this turn.
+            bool falls = weatherType.ToLower() == "rain" || weatherType.ToLower() == "snow";
+            go.transform.rotation = Quaternion.Euler(falls ? 90 : -90, 0, 0);
 
             switch (weatherType.ToLower())
             {
@@ -296,7 +298,7 @@ namespace UnityMcpPro
                     main.gravityModifier = 1.5f;
                     emission.rateOverTime = 500 * intensity;
                     shape.shapeType = ParticleSystemShapeType.Box;
-                    shape.scale = new Vector3(30, 0, 30);
+                    shape.scale = new Vector3(30, 30, 0);
                     renderer.renderMode = ParticleSystemRenderMode.Stretch;
                     renderer.lengthScale = 5f;
                     break;
@@ -311,11 +313,14 @@ namespace UnityMcpPro
                     main.gravityModifier = 0.1f;
                     emission.rateOverTime = 200 * intensity;
                     shape.shapeType = ParticleSystemShapeType.Box;
-                    shape.scale = new Vector3(30, 0, 30);
+                    shape.scale = new Vector3(30, 30, 0);
                     // Add slight random velocity for natural motion
                     var velocityOverLifetime = ps.velocityOverLifetime;
                     velocityOverLifetime.enabled = true;
+                    velocityOverLifetime.space = ParticleSystemSimulationSpace.World;
                     velocityOverLifetime.x = new ParticleSystem.MinMaxCurve(-0.5f, 0.5f);
+                    // Unity wants the same kind of value on all three axes.
+                    velocityOverLifetime.y = new ParticleSystem.MinMaxCurve(0f, 0f);
                     velocityOverLifetime.z = new ParticleSystem.MinMaxCurve(-0.5f, 0.5f);
                     break;
 
@@ -329,7 +334,7 @@ namespace UnityMcpPro
                     main.gravityModifier = 0f;
                     emission.rateOverTime = 20 * intensity;
                     shape.shapeType = ParticleSystemShapeType.Box;
-                    shape.scale = new Vector3(30, 2, 30);
+                    shape.scale = new Vector3(30, 30, 2);
                     var sizeOverLifetime = ps.sizeOverLifetime;
                     sizeOverLifetime.enabled = true;
                     sizeOverLifetime.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
@@ -346,7 +351,7 @@ namespace UnityMcpPro
                     main.gravityModifier = -0.02f;
                     emission.rateOverTime = 80 * intensity;
                     shape.shapeType = ParticleSystemShapeType.Box;
-                    shape.scale = new Vector3(20, 5, 20);
+                    shape.scale = new Vector3(20, 20, 5);
                     var dustNoise = ps.noise;
                     dustNoise.enabled = true;
                     dustNoise.strength = 0.5f;
@@ -363,7 +368,7 @@ namespace UnityMcpPro
                     main.gravityModifier = 0f;
                     emission.rateOverTime = 15 * intensity;
                     shape.shapeType = ParticleSystemShapeType.Box;
-                    shape.scale = new Vector3(15, 3, 15);
+                    shape.scale = new Vector3(15, 15, 3);
                     var fireflyNoise = ps.noise;
                     fireflyNoise.enabled = true;
                     fireflyNoise.strength = 1f;
@@ -395,7 +400,7 @@ namespace UnityMcpPro
             main.playOnAwake = true;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "weatherType", weatherType },
@@ -403,6 +408,8 @@ namespace UnityMcpPro
                 { "gameObject", GetGameObjectPath(go) },
                 { "maxParticles", main.maxParticles }
             };
+            if (warning != null) result["warning"] = warning;
+            return result;
         }
 
         private static object AddWindZone(Dictionary<string, object> p)
@@ -455,66 +462,93 @@ namespace UnityMcpPro
         {
             ThrowIfPlaying("set_render_pipeline_settings");
 
-            var applied = new List<string>();
-
-            if (p.ContainsKey("shadow_distance"))
-            {
-                QualitySettings.shadowDistance = GetFloatParam(p, "shadow_distance");
-                applied.Add("shadow_distance");
-            }
-
-            if (p.ContainsKey("shadow_cascades"))
-            {
-                int cascades = GetIntParam(p, "shadow_cascades");
-                if (cascades != 0 && cascades != 2 && cascades != 4)
-                    throw new ArgumentException("shadow_cascades must be 0, 2, or 4");
-                QualitySettings.shadowCascades = cascades;
-                applied.Add("shadow_cascades");
-            }
-
-            if (p.ContainsKey("antialiasing"))
+            // Everything is read before anything is changed.
+            bool Given(string key) => p.TryGetValue(key, out var value) && value != null;
+            float shadowDistance = GetFloatParam(p, "shadow_distance");
+            int cascades = GetIntParam(p, "shadow_cascades");
+            if (Given("shadow_cascades") && cascades != 0 && cascades != 2 && cascades != 4)
+                throw new ArgumentException("shadow_cascades must be 0, 2, or 4");
+            int pixelLights = GetIntParam(p, "pixel_light_count");
+            int samples = 0, mipLimit = 0;
+            if (Given("antialiasing"))
             {
                 string aa = GetStringParam(p, "antialiasing");
                 switch (aa.ToLower())
                 {
-                    case "none": QualitySettings.antiAliasing = 0; break;
-                    case "msaa2x": QualitySettings.antiAliasing = 2; break;
-                    case "msaa4x": QualitySettings.antiAliasing = 4; break;
-                    case "msaa8x": QualitySettings.antiAliasing = 8; break;
+                    case "none": samples = 0; break;
+                    case "msaa2x": samples = 2; break;
+                    case "msaa4x": samples = 4; break;
+                    case "msaa8x": samples = 8; break;
                     default:
                         throw new ArgumentException($"Unknown antialiasing: {aa}. Available: None, MSAA2x, MSAA4x, MSAA8x");
                 }
-                applied.Add("antialiasing");
             }
-
-            if (p.ContainsKey("pixel_light_count"))
-            {
-                QualitySettings.pixelLightCount = GetIntParam(p, "pixel_light_count");
-                applied.Add("pixel_light_count");
-            }
-
-            if (p.ContainsKey("texture_quality"))
+            if (Given("texture_quality"))
             {
                 string tq = GetStringParam(p, "texture_quality");
                 switch (tq.ToLower())
                 {
-                    case "full": TextureMipmapLimit = 0; break;
-                    case "half": TextureMipmapLimit = 1; break;
-                    case "quarter": TextureMipmapLimit = 2; break;
-                    case "eighth": TextureMipmapLimit = 3; break;
+                    case "full": mipLimit = 0; break;
+                    case "half": mipLimit = 1; break;
+                    case "quarter": mipLimit = 2; break;
+                    case "eighth": mipLimit = 3; break;
                     default:
                         throw new ArgumentException($"Unknown texture quality: {tq}. Available: Full, Half, Quarter, Eighth");
                 }
+            }
+
+            var applied = new List<string>();
+            var notApplied = new Dictionary<string, object>();
+            var pipeline = GraphicsSettings.currentRenderPipeline;
+            if (pipeline != null) RecordUndo(pipeline, "Set Render Pipeline Settings");
+
+            // URP and HDRP don't look at the quality settings for these; URP has them in its own asset.
+            void Set(string key, Action inQuality, string inAsset, object value)
+            {
+                if (!Given(key)) return;
+                if (pipeline != null)
+                {
+                    if (Member.TypeOf(pipeline.GetType(), inAsset) == null)
+                    {
+                        notApplied[key] = $"{pipeline.GetType().Name} has no setting for this that the plugin can change.";
+                        return;
+                    }
+                    Member.Set(pipeline, inAsset, value);
+                    if (Convert.ToSingle(Member.Get(pipeline, inAsset)) != Convert.ToSingle(value))
+                    {
+                        notApplied[key] = $"{pipeline.name} took {Member.Get(pipeline, inAsset)} instead of {value}.";
+                        return;
+                    }
+                }
+                inQuality();
+                applied.Add(key);
+            }
+            Set("shadow_distance", () => QualitySettings.shadowDistance = shadowDistance, "shadowDistance", shadowDistance);
+            Set("shadow_cascades", () => QualitySettings.shadowCascades = cascades, "shadowCascadeCount", Mathf.Max(1, cascades));
+            Set("antialiasing", () => QualitySettings.antiAliasing = samples, "msaaSampleCount", Mathf.Max(1, samples));
+            Set("pixel_light_count", () => QualitySettings.pixelLightCount = pixelLights, "maxAdditionalLightsCount", pixelLights);
+            if (Given("texture_quality"))
+            {
+                TextureMipmapLimit = mipLimit;
                 applied.Add("texture_quality");
             }
 
+            if (pipeline != null)
+            {
+                EditorUtility.SetDirty(pipeline);
+                AssetDatabase.SaveAssets();
+            }
             if (applied.Count == 0)
-                throw new ArgumentException("At least one setting parameter is required");
+                throw new ArgumentException(notApplied.Count == 0 ? "At least one setting parameter is required"
+                    : "Nothing was applied. " + string.Join(" ", notApplied.Select(n => $"{n.Key}: {n.Value}")));
 
             return new Dictionary<string, object>
             {
                 { "success", true },
                 { "appliedSettings", applied },
+                { "notApplied", notApplied },
+                { "changedAsset", pipeline != null ? AssetDatabase.GetAssetPath(pipeline) : null },
+                { "qualityLevel", QualitySettings.names[QualitySettings.GetQualityLevel()] },
                 { "shadowDistance", QualitySettings.shadowDistance },
                 { "shadowCascades", QualitySettings.shadowCascades },
                 { "antiAliasing", QualitySettings.antiAliasing },

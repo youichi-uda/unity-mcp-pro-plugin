@@ -207,7 +207,7 @@ namespace UnityMcpPro
             float maxHeight = GetFloatParam(p, "max_height", 1.2f);
             float minWidth = GetFloatParam(p, "min_width", 0.8f);
             float maxWidth = GetFloatParam(p, "max_width", 1.2f);
-            int seed = GetIntParam(p, "seed", 42);
+            if (count <= 0) throw new ArgumentException("count must be more than 0");
 
             if (string.IsNullOrEmpty(goPath))
                 throw new ArgumentException("game_object_path is required");
@@ -224,6 +224,8 @@ namespace UnityMcpPro
                 throw new ArgumentException($"Tree prefab not found at: {prefabPath}");
 
             var data = terrain.terrainData;
+            // With one fixed seed a second kind of tree would stand exactly where the first one does.
+            int seed = GetIntParam(p, "seed", 42 + data.treeInstanceCount);
             RecordUndo(data, "Set Terrain Trees");
 
             // Add tree prototype if not already present
@@ -251,10 +253,12 @@ namespace UnityMcpPro
 
             for (int i = 0; i < count; i++)
             {
+                float x = (float)rng.NextDouble(), z = (float)rng.NextDouble();
                 var tree = new TreeInstance
                 {
                     prototypeIndex = protoIdx,
-                    position = new Vector3((float)rng.NextDouble(), 0, (float)rng.NextDouble()),
+                    // On the ground; the trees that were there keep their height.
+                    position = new Vector3(x, data.GetInterpolatedHeight(x, z) / data.size.y, z),
                     widthScale = Mathf.Lerp(minWidth, maxWidth, (float)rng.NextDouble()),
                     heightScale = Mathf.Lerp(minHeight, maxHeight, (float)rng.NextDouble()),
                     color = Color.white,
@@ -264,7 +268,7 @@ namespace UnityMcpPro
                 trees.Add(tree);
             }
 
-            data.treeInstances = trees.ToArray();
+            data.SetTreeInstances(trees.ToArray(), false);
             terrain.Flush();
 
             return new Dictionary<string, object>
@@ -272,6 +276,7 @@ namespace UnityMcpPro
                 { "success", true },
                 { "terrain", go.name },
                 { "treesAdded", count },
+                { "seed", seed },
                 { "totalTrees", data.treeInstances.Length },
                 { "prototype", treePrefab.name }
             };

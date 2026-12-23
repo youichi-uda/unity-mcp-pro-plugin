@@ -153,7 +153,7 @@ namespace UnityMcpPro
             string base64 = Convert.ToBase64String(imageData);
             UnityEngine.Object.DestroyImmediate(tex);
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "image", base64 },
                 { "width", width },
@@ -162,6 +162,21 @@ namespace UnityMcpPro
                 { "mimeType", GetMimeType(format) },
                 { "source", source }
             };
+            if (source != "game_view" && HasUiWithoutCamera())
+                result["warning"] = "The UI is missing in this picture, although it is in the scene: only what the camera draws is captured" +
+                    (Application.isPlaying ? ", because the Game view could not be read." : " outside Play Mode. Call play_scene first to see the UI, too.");
+            return result;
+        }
+
+        /// <summary>UI that is drawn over the picture of the camera and not by it.</summary>
+        private static bool HasUiWithoutCamera()
+        {
+            foreach (var canvas in FindObjectsByTypeCompat<Canvas>())
+                if (canvas.isActiveAndEnabled && canvas.isRootCanvas && (canvas.renderMode == RenderMode.ScreenSpaceOverlay ||
+                    canvas.renderMode == RenderMode.ScreenSpaceCamera && canvas.worldCamera == null)) return true;
+            foreach (var document in FindObjectsByTypeCompat<UnityEngine.UIElements.UIDocument>())
+                if (document.isActiveAndEnabled && document.panelSettings != null && document.panelSettings.targetTexture == null) return true;
+            return false;
         }
 
         private static void FlipVertically(Texture2D tex)
