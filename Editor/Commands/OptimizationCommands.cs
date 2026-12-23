@@ -150,98 +150,127 @@ namespace UnityMcpPro
         private static object GenerateLodGroup(Dictionary<string, object> p)
         {
             string targetPath = GetStringParam(p, "target");
-            int lodCount = GetIntParam(p, "lod_count", 3);
-
             if (string.IsNullOrEmpty(targetPath))
                 throw new ArgumentException("target is required");
 
-            var go = FindGameObject(targetPath);
+            float[] transitions = ReadLodTransitions(p);
+            int requested = transitions?.Length ?? (p.ContainsKey("lod_count") ? GetIntParam(p, "lod_count", 3) : 0);
+            if (requested < 0 || requested > 8 || (requested == 0 && p.ContainsKey("lod_count")))
+                throw new ArgumentException("A LOD Group has 1 to 8 levels");
 
-            // Parse transitions
-            float[] transitions;
-            var transArr = GetStringListParam(p, "transitions");
-            if (transArr != null && transArr.Length > 0)
+            var go = FindGameObject(targetPath);
+            var lodGroup = go.GetComponent<LODGroup>();
+            var current = lodGroup != null ? lodGroup.GetLODs() : new LOD[0];
+            bool assigned = current.Any(l => l.renderers != null && l.renderers.Any(r => r != null));
+
+            LOD[] lods;
+            string message;
+            if (assigned && !GetBoolParam(p, "overwrite"))
             {
-                transitions = new float[transArr.Length];
-                for (int i = 0; i < transArr.Length; i++)
-                {
-                    if (float.TryParse(transArr[i], System.Globalization.NumberStyles.Float,
-                        System.Globalization.CultureInfo.InvariantCulture, out float val))
-                        transitions[i] = val;
-                }
-                lodCount = transitions.Length;
+                // Someone set this group up: only the switch heights change, never who is in a level.
+                if (transitions == null || transitions.Length != current.Length)
+                    throw new InvalidOperationException(
+                        $"{go.name} already has a LOD Group with {current.Length} level(s) and renderers assigned; nothing was changed. " +
+                        $"Pass {current.Length} transitions to change only its switch heights, or overwrite: true to assign the renderers again.");
+                lods = current;
+                for (int i = 0; i < lods.Length; i++) lods[i].screenRelativeTransitionHeight = transitions[i];
+                message = "Switch heights changed. The renderers of each level are as before.";
             }
             else
             {
-                // Generate default transitions
-                transitions = new float[lodCount];
+                // A child with its own LOD Group is switched by that group.
+                var renderers = go.GetComponentsInChildren<Renderer>(true)
+                    .Where(r => { var g = r.GetComponentInParent<LODGroup>(true); return g == null || g == lodGroup || !g.transform.IsChildOf(go.transform); })
+                    .ToArray();
+                var levels = renderers.Select(r => LodLevelFromName(r.transform, go.transform)).ToArray();
+                int named = levels.Length == 0 ? 0 : levels.Max() + 1;
+                int lodCount = requested > 0 ? requested : named > 0 ? named : 3;
+                if (named > lodCount || lodCount > 8)
+                    throw new ArgumentException($"{go.name} has objects named up to _LOD{named - 1}, which needs {named} levels (8 at most), not {lodCount}");
+
+                transitions = transitions ?? DefaultLodTransitions(lodCount);
+                lods = new LOD[lodCount];
                 for (int i = 0; i < lodCount; i++)
                 {
-                    transitions[i] = 1.0f / (i + 1) * 0.6f;
+                    // Objects without a _LOD<n> name belong to every level. A level with no mesh of
+                    // its own shows the one above it: an empty level would make the object vanish.
+                    int level = i;
+                    while (level > 0 && !levels.Contains(level)) level--;
+                    if (level == 0 && named > 0 && !levels.Contains(0) && !levels.Contains(-1))
+                        level = levels.Min();
+                    lods[i] = new LOD(transitions[i], renderers.Where((r, n) => levels[n] < 0 || levels[n] == level).ToArray());
                 }
+                message = named > 1
+                    ? "LOD Group created from the _LOD<n> names. A level without its own objects shows the level above it."
+                    : "LOD Group created. Every level shows the same renderers, so nothing changes on screen until you assign lower-detail meshes to LOD1 and below.";
             }
 
-            // Also handle transitions passed as List<object> (from JSON array of numbers)
-            if (p.TryGetValue("transitions", out var transObj) && transObj is List<object> transList)
-            {
-                transitions = new float[transList.Count];
-                for (int i = 0; i < transList.Count; i++)
-                {
-                    if (transObj is double d)
-                        transitions[i] = (float)d;
-                    else if (transList[i] is double dd)
-                        transitions[i] = (float)dd;
-                    else if (transList[i] is long l)
-                        transitions[i] = l;
-                    else if (float.TryParse(transList[i].ToString(),
-                        System.Globalization.NumberStyles.Float,
-                        System.Globalization.CultureInfo.InvariantCulture, out float parsed))
-                        transitions[i] = parsed;
-                }
-                lodCount = transitions.Length;
-            }
-
-            RecordUndo(go, "Generate LOD Group");
-
-            var lodGroup = go.GetComponent<LODGroup>();
             if (lodGroup == null)
-                lodGroup = go.AddComponent<LODGroup>();
-
-            // Get existing renderers for LOD0
-            var renderers = go.GetComponentsInChildren<Renderer>();
-
-            var lods = new LOD[lodCount];
-            for (int i = 0; i < lodCount; i++)
-            {
-                float screenHeight = i < transitions.Length ? transitions[i] : 0.01f;
-                // LOD0 gets all current renderers; lower LODs get empty renderer arrays (user assigns later)
-                lods[i] = new LOD(screenHeight, i == 0 ? renderers : new Renderer[0]);
-            }
-
+                lodGroup = Undo.AddComponent<LODGroup>(go);
+            else
+                RecordUndo(lodGroup, "Generate LOD Group");
             lodGroup.SetLODs(lods);
             lodGroup.RecalculateBounds();
+            EditorUtility.SetDirty(lodGroup);
 
-            var lodInfo = new List<object>();
-            for (int i = 0; i < lodCount; i++)
-            {
-                lodInfo.Add(new Dictionary<string, object>
-                {
-                    { "level", i },
-                    { "screenHeight", transitions[i] },
-                    { "rendererCount", i == 0 ? renderers.Length : 0 }
-                });
-            }
-
-            return new Dictionary<string, object>
+            var written = lodGroup.GetLODs();
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "path", GetGameObjectPath(go) },
-                { "lodCount", lodCount },
-                { "lods", lodInfo },
-                { "message", lodCount > 1
-                    ? "LOD Group created. LOD0 uses existing renderers. Assign meshes to lower LOD levels manually."
-                    : "LOD Group created with 1 level." }
+                { "lodCount", written.Length },
+                { "lods", written.Select((l, i) => (object)new Dictionary<string, object>
+                    {
+                        { "level", i },
+                        { "screenHeight", l.screenRelativeTransitionHeight },
+                        { "rendererCount", l.renderers.Length }
+                    }).ToList() },
+                { "message", message }
             };
+            float last = written[written.Length - 1].screenRelativeTransitionHeight;
+            if (written.All(l => l.renderers.Length == 0))
+                result["warning"] = $"{go.name} and its children have no renderers, so the LOD Group does nothing yet.";
+            else if (last > 0.05f)
+                result["warning"] = $"The object is not drawn at all when it is smaller than {last * 100:0.#}% of the screen height (the last transition).";
+            return result;
+        }
+
+        private static float[] ReadLodTransitions(Dictionary<string, object> p)
+        {
+            var texts = GetStringListParam(p, "transitions");
+            if (texts == null || texts.Length == 0) return null;
+            var heights = new float[texts.Length];
+            for (int i = 0; i < texts.Length; i++)
+            {
+                // The JSON numbers were turned into text with the editor's culture.
+                if (!float.TryParse(texts[i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out heights[i]) &&
+                    !float.TryParse(texts[i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out heights[i]))
+                    throw new ArgumentException($"transitions: '{texts[i]}' is not a number");
+                if (!(heights[i] > 0f && heights[i] <= 1f) || (i > 0 && heights[i] >= heights[i - 1]))
+                    throw new ArgumentException("transitions must be between 0 and 1 and get smaller, e.g. [0.6, 0.3, 0.01]");
+            }
+            return heights;
+        }
+
+        /// <summary>The last level reaches down to 1% of the screen; below it nothing is drawn.</summary>
+        public static float[] DefaultLodTransitions(int count)
+        {
+            var heights = new float[count];
+            for (int i = 0; i < count; i++)
+                heights[i] = i == count - 1 ? 0.01f : 0.6f / (i + 1);
+            return heights;
+        }
+
+        /// <summary>The n of a "_LOD&lt;n&gt;" name on the object or a parent below the root, or -1.</summary>
+        public static int LodLevelFromName(Transform t, Transform root)
+        {
+            for (; t != null && t != root; t = t.parent)
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(t.name, @"_LOD(\d)$",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (match.Success) return match.Groups[1].Value[0] - '0';
+            }
+            return -1;
         }
 
         private static object AnalyzeTextures(Dictionary<string, object> p)
