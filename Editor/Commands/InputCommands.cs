@@ -17,6 +17,8 @@ namespace UnityMcpPro
         // Track which keys are currently "held" by simulation
 #if UNITY_EDITOR_WIN
         private static HashSet<ushort> _heldScanCodes = new HashSet<ushort>();
+        private static readonly Dictionary<ushort, ushort> _downKeys = new Dictionary<ushort, ushort>(); // virtual key, scan code
+        private static readonly HashSet<uint> _downButtons = new HashSet<uint>(); // the DOWN flags
 #elif HAS_INPUT_SYSTEM
         private static HashSet<Key> _heldInputKeys = new HashSet<Key>();
 #endif
@@ -31,6 +33,36 @@ namespace UnityMcpPro
             router.Register("start_recording", StartRecording);
             router.Register("stop_recording", StopRecording);
             router.Register("replay_recording", ReplayRecording);
+        }
+
+        // What was pressed is let go by callbacks and later commands. Both are gone after a reload
+        // of the scripts, and Windows would keep the key down.
+        [UnityEditor.InitializeOnLoadMethod]
+        private static void LetGoInTime()
+        {
+            UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += LetGoOfEverything;
+            UnityEditor.EditorApplication.quitting += LetGoOfEverything;
+            UnityEditor.EditorApplication.playModeStateChanged += change =>
+            {
+                if (change == UnityEditor.PlayModeStateChange.ExitingPlayMode) LetGoOfEverything();
+            };
+        }
+
+        private static void LetGoOfEverything()
+        {
+            _finishClick = null;
+#if UNITY_EDITOR_WIN
+            foreach (var key in _downKeys.ToList())
+                try { SendKeyUp(key.Key, key.Value); } catch (InvalidOperationException) { }
+            foreach (uint button in _downButtons.ToList())
+                try { SendMouseButton(button << 1); } catch (InvalidOperationException) { }
+            _heldScanCodes.Clear();
+#elif HAS_INPUT_SYSTEM
+            if (_heldInputKeys.Count > 0 && Keyboard.current != null) InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
+            _heldInputKeys.Clear();
+            if (_sentButtons != 0 && Mouse.current != null)
+                QueueMouse(Mouse.current, new MouseState { position = MouseNow(Mouse.current).position });
+#endif
         }
 
         // Input recording state
@@ -575,6 +607,7 @@ namespace UnityMcpPro
                 }
             };
             Send(input);
+            _downKeys[vk] = scan;
         }
 
         private static void SendKeyUp(ushort vk, ushort scan)
@@ -588,6 +621,7 @@ namespace UnityMcpPro
                 }
             };
             Send(input);
+            _downKeys.Remove(vk);
         }
 
         private static void SendMouseMove(int dx, int dy)
@@ -614,6 +648,9 @@ namespace UnityMcpPro
                 }
             };
             Send(input);
+            // The flag for up is twice the one for down.
+            if (flags == MOUSEEVENTF_LEFTDOWN || flags == MOUSEEVENTF_RIGHTDOWN || flags == MOUSEEVENTF_MIDDLEDOWN) _downButtons.Add(flags);
+            else _downButtons.Remove(flags >> 1);
         }
 
         private static void SendMouseScroll(int amount)
@@ -653,6 +690,7 @@ namespace UnityMcpPro
         // What was sent, until the game has read it.
         private static MouseState? _sentMouse;
         private static bool _watchingMouse;
+        private static ushort _sentButtons;
 
         private static void QueueMouse(Mouse mouse, MouseState state)
         {
@@ -664,6 +702,7 @@ namespace UnityMcpPro
             }
             InputSystem.QueueStateEvent(mouse, state);
             _sentMouse = state;
+            _sentButtons = state.buttons;
         }
 
         private static MouseState MouseNow(Mouse mouse)
