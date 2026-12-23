@@ -77,6 +77,7 @@ namespace UnityMcpPro
 
             sb.AppendLine("}");
 
+            RefuseTakenTypeNames(new[] { name }, scriptPath);
             WriteScriptFile(p, scriptPath, sb.ToString());
 
             return new Dictionary<string, object>
@@ -107,7 +108,7 @@ namespace UnityMcpPro
 
             var queriesList = p.ContainsKey("queries") ? p["queries"] as List<object> : null;
 
-            string queryLoops = GenerateQueryLoops(queriesList);
+            string queryLoops = GenerateQueryLoops(queriesList, ResolveComponent);
 
             // Collect all component types for using statements
             bool needsTransforms = false;
@@ -384,8 +385,35 @@ namespace UnityMcpPro
             };
         }
 
+        /// <summary>The full name of a component type, so that the script needs no using for it.</summary>
+        private static string ResolveComponent(string name)
+        {
+            // Made by create_ecs_component a moment ago and not compiled yet.
+            if (IsWritten(name)) return name;
+
+            var interfaceType = Type.GetType("Unity.Entities.IComponentData, Unity.Entities");
+            var named = new List<Type>();
+            foreach (var assembly in AssemblyCompat.GetAssemblies())
+            {
+                Type[] types;
+                try { types = assembly.GetTypes(); }
+                catch (System.Reflection.ReflectionTypeLoadException ex) { types = ex.Types.Where(t => t != null).ToArray(); }
+                named.AddRange(types.Where(t => (t.Name == name || t.FullName.Replace('+', '.') == name) &&
+                    (t.IsVisible || assembly.GetName().Name.StartsWith("Assembly-CSharp"))));
+            }
+
+            var fitting = named.Where(t => t.IsValueType && !t.IsGenericTypeDefinition && interfaceType.IsAssignableFrom(t)).ToList();
+            if (fitting.Count == 1) return "global::" + fitting[0].FullName.Replace('+', '.');
+            if (fitting.Count > 1)
+                throw new ArgumentException($"'{name}' is the name of {fitting.Count} components. Give the full name: " +
+                    string.Join(", ", fitting.Take(5).Select(t => t.FullName.Replace('+', '.'))));
+            throw new ArgumentException(named.Count > 0
+                ? $"'{named[0].FullName}' is not a struct with IComponentData, so SystemAPI.Query can't read it with RefRW or RefRO; nothing was written"
+                : $"Component '{name}' not found in the compiled project; nothing was written. Create it (and wait for compilation) first.");
+        }
+
         /// <summary>One foreach for each query, so a query doesn't wait for entities of another one.</summary>
-        private static string GenerateQueryLoops(List<object> queries)
+        private static string GenerateQueryLoops(List<object> queries, Func<string, string> resolve)
         {
             var sb = new StringBuilder();
             foreach (var item in queries ?? new List<object>())
@@ -419,7 +447,7 @@ namespace UnityMcpPro
                 string names = variables.Count == 1 ? variables[0] : $"({string.Join(", ", variables)})";
                 if (sb.Length > 0) sb.AppendLine();
                 sb.AppendLine($"        foreach (var {names} in");
-                sb.AppendLine($"            SystemAPI.Query<{string.Join(", ", components.Select(c => $"{refType}<{c}>"))}>())");
+                sb.AppendLine($"            SystemAPI.Query<{string.Join(", ", components.Select(c => $"{refType}<{resolve(c)}>"))}>())");
                 sb.AppendLine("        {");
                 sb.AppendLine("            // TODO: Implement system logic");
                 sb.AppendLine("        }");

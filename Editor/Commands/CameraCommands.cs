@@ -213,7 +213,7 @@ namespace UnityMcpPro
             EditorUtility.SetDirty(body);
 
             var now = new Dictionary<string, object> { { "component", typeName } };
-            if (offsetName != null) now["followOffset"] = Member.Get(body, offsetName).ToString();
+            now["followOffset"] = offsetName != null ? Member.Get(body, offsetName).ToString() : "none";
             now["damping"] = string.Join(", ", dampingNames.Select(n => Member.Get(body, n).ToString()));
             return now;
         }
@@ -248,12 +248,15 @@ namespace UnityMcpPro
 
             var baseType = FindCinemachineType("Unity.Cinemachine.CinemachineComponentBase");
             var component = go.GetComponent(type);
+            if (component != null) RecordUndo(component, "Set Cinemachine " + stage);
+            else component = Undo.AddComponent(go, type);
+            if (component == null) throw new InvalidOperationException($"Unity refused to add {typeName} (see the console)");
+            // Switched off, it would not move the camera.
+            if (component is Behaviour behaviour) behaviour.enabled = true;
+
             foreach (var other in go.GetComponents(baseType))
                 if (other != component && Member.Get(other, "Stage").ToString() == stage)
                     Undo.DestroyObjectImmediate(other);
-
-            if (component == null) return Undo.AddComponent(go, type);
-            RecordUndo(component, "Set Cinemachine " + stage);
             return component;
         }
 
@@ -316,14 +319,21 @@ namespace UnityMcpPro
                 throw new ArgumentException($"{aimType} has no dead zone; nothing was changed. Use aim_type 'Composer' or 'GroupComposer'.");
 
             var aim = PutStage(go, vcam, typeName, "Aim");
-            if (group)
-            {
-                var framing = FindCinemachineType("Unity.Cinemachine.CinemachineGroupFraming");
-                if (framing == null) throw new InvalidOperationException("This version of Cinemachine has no CinemachineGroupFraming");
-                if (go.GetComponent(framing) == null) Undo.AddComponent(go, framing);
-            }
-
             var now = new Dictionary<string, object> { { "component", typeName } };
+            if (cm3)
+            {
+                var framingType = FindCinemachineType("Unity.Cinemachine.CinemachineGroupFraming");
+                if (group && framingType == null) throw new InvalidOperationException("This version of Cinemachine has no CinemachineGroupFraming");
+                var framing = framingType == null ? null : go.GetComponent(framingType) as Behaviour;
+                if (framing != null)
+                {
+                    // Left on, it would go on framing the group with another aim type.
+                    RecordUndo(framing, "Set Cinemachine Group Framing");
+                    framing.enabled = group;
+                }
+                else if (group) framing = Undo.AddComponent(go, framingType) as Behaviour;
+                if (framing != null) now["groupFraming"] = framing.enabled;
+            }
             if (!hasDeadZone) return now;
 
             if (cm3)
@@ -521,7 +531,7 @@ namespace UnityMcpPro
                 { "path", GetGameObjectPath(go) },
                 { "followTarget", GetGameObjectPath(followTarget) },
                 { "offset", body["followOffset"] },
-                { "damping", body["damping"] },
+                { "damping", damping },
                 { "cinemachineVersion", IsCinemachine3() ? "3.x" : "2.x" }
             };
             AddBrain(result);

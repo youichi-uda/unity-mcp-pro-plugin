@@ -154,11 +154,23 @@ namespace UnityMcpPro
                     "Common effects: Bloom, Vignette, ColorAdjustments, DepthOfField, MotionBlur, ChromaticAberration, " +
                     "FilmGrain, LensDistortion, Tonemapping.");
 
+            var values = new Dictionary<string, object>();
+            var failed = new Dictionary<string, object>();
+            if (properties != null && properties.Count > 0)
+            {
+                // Try them on a spare effect first: when none fits, the profile is left alone.
+                var spare = ScriptableObject.CreateInstance(effectType);
+                SetVolumeParameters(spare, properties, "", values, failed);
+                UnityEngine.Object.DestroyImmediate(spare);
+                if (values.Count == 0)
+                    throw new ArgumentException("Nothing was changed: " + string.Join("; ", failed.Select(f => $"{f.Key}: {f.Value}")));
+                values.Clear();
+                failed.Clear();
+            }
+
             var profile = GetEditableProfile(volume, out string note);
             var effect = GetOrAddEffect(profile, effectType);
 
-            var values = new Dictionary<string, object>();
-            var failed = new Dictionary<string, object>();
             SetVolumeParameters(effect, properties, "", values, failed);
             SaveProfile(profile, effect);
 
@@ -205,25 +217,28 @@ namespace UnityMcpPro
             var shared = Member.Get(volume, "sharedProfile") as ScriptableObject;
             var copy = GetProfileCopy(volume);
 
-            if (copy != null && Application.isPlaying)
+            if (Application.isPlaying)
             {
+                // Reading `profile` makes the copy when the game has not made one: a change to the
+                // asset would stay after Play Mode and show in every volume that uses it.
+                if (copy == null) copy = (ScriptableObject)Member.Get(volume, "profile");
                 note = "The running game uses its own copy of the profile, so only that copy was changed. " + CommandRouter.PlayModeWarning;
                 return copy;
             }
 
-            if (shared == null)
+            if (shared == null || copy != null)
             {
-                // A Volume without a profile, or one from 1.5.2 and older whose profile was never saved.
+                // A Volume without a profile, or one that shows a copy that was never saved (1.5.2
+                // and older made those). The copy holds work, so it becomes the profile.
+                string before = shared == null ? null : AssetDatabase.GetAssetPath(shared);
                 shared = SaveProfileFor(volume, copy != null ? copy : ScriptableObject.CreateInstance(GetVolumeProfileType()));
                 RecordUndo(volume, "Assign Volume Profile");
                 Member.Set(volume, "sharedProfile", shared);
                 PrefabUtility.RecordPrefabInstancePropertyModifications(volume);
                 EditorUtility.SetDirty(volume);
-                note = "The Volume had no saved profile; one was created and assigned.";
-            }
-            else if (copy != null)
-            {
-                note = "The Volume was showing an unsaved copy of its profile; it now shows the profile asset.";
+                note = before == null
+                    ? "The Volume had no saved profile; one was created and assigned."
+                    : $"The Volume was showing an unsaved copy of {before}; the copy was saved as a new profile and assigned, and {before} is as before.";
             }
             if (copy != null) Member.Set(volume, "profile", null);
 

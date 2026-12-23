@@ -52,6 +52,13 @@ namespace UnityMcpPro
 
             // Find existing NetworkManager or create one
             var managerComp = FindObjectsByTypeCompat(networkManagerType).FirstOrDefault() as Component;
+            // The transport in use stays unless the call names another one.
+            var inUse = managerComp == null || p.ContainsKey("transport") || Member.Get(managerComp, "NetworkConfig") == null
+                ? null : Member.Get(managerComp, "NetworkConfig.NetworkTransport") as Component;
+            if (inUse != null) transportType = inUse.GetType();
+            bool hasPort = transportType.GetField("ConnectionData") != null || transportType.GetProperty("ConnectionData") != null;
+            if (p.ContainsKey("port") && !hasPort)
+                throw new ArgumentException($"{transportType.Name} has no port that this tool can set; nothing was changed. Use update_component.");
             bool created = managerComp == null;
             if (created)
             {
@@ -63,7 +70,7 @@ namespace UnityMcpPro
                 RecordUndo(managerComp, "Configure NetworkManager");
             var managerGo = managerComp.gameObject;
 
-            var transportComp = managerGo.GetComponent(transportType);
+            var transportComp = inUse != null ? inUse : managerGo.GetComponent(transportType);
             bool transportAdded = transportComp == null;
             if (transportAdded)
                 transportComp = Undo.AddComponent(managerGo, transportType);
@@ -71,7 +78,7 @@ namespace UnityMcpPro
                 RecordUndo(transportComp, "Configure transport");
 
             // What is already set up keeps the settings that the call leaves out.
-            if (transportAdded || p.ContainsKey("port"))
+            if (hasPort && (transportAdded || p.ContainsKey("port")))
                 Member.Set(transportComp, "ConnectionData.Port", (ushort)port);
 
             // Right after AddComponent the config can still be missing.
@@ -94,8 +101,9 @@ namespace UnityMcpPro
                 { "created", created },
                 { "gameObject", managerGo.name },
                 { "transport", Member.Get(managerComp, "NetworkConfig.NetworkTransport").GetType().Name },
-                { "port", (int)(ushort)Member.Get(transportComp, "ConnectionData.Port") },
-                { "tick_rate", Member.Get(managerComp, "NetworkConfig.TickRate") }
+                { "port", hasPort ? (object)(int)(ushort)Member.Get(transportComp, "ConnectionData.Port") : null },
+                { "max_players", null },
+                { "tick_rate", Convert.ToInt32(Member.Get(managerComp, "NetworkConfig.TickRate")) }
             };
             if (p.ContainsKey("max_players"))
                 result["warning"] = "max_players was not applied: Netcode for GameObjects has no such setting. " +

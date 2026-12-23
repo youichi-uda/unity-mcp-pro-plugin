@@ -501,6 +501,14 @@ namespace UnityMcpPro
             RefuseOverwrite(p, scriptPath, content,
                 "To reuse the script on another object, use attach_script and update_component.");
 
+            // The agent script uses these members; without them nothing would compile.
+            var waypointType = AssemblyCompat.GetAssemblies().Select(a => a.GetType("WaypointPath")).FirstOrDefault(type => type != null);
+            if (waypointType != null && (!typeof(Component).IsAssignableFrom(waypointType) || waypointType.GetProperty("Count")?.PropertyType != typeof(int) ||
+                    waypointType.GetMethod("GetNextWaypoint", Type.EmptyTypes)?.ReturnType != typeof(Vector3) ||
+                    waypointType.GetMethod("GetCurrentWaypoint", Type.EmptyTypes)?.ReturnType != typeof(Vector3)))
+                throw new InvalidOperationException("The project has its own WaypointPath class, which the generated agent can't use " +
+                    "(it needs Count, GetNextWaypoint() and GetCurrentWaypoint()); nothing was changed. Rename that class first.");
+
             // Add NavMeshAgent if not present
             var agent = go.GetComponent<NavMeshAgent>();
             if (agent == null)

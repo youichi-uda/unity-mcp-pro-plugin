@@ -84,7 +84,7 @@ namespace UnityMcpPro
                     Undo.IncrementCurrentGroup();
 
                 var paramDict = request.@params ?? new Dictionary<string, object>();
-                var result = handler(paramDict);
+                var result = Run(handler, paramDict);
                 if (EditorApplication.isPlaying)
                     AddPlayModeWarning(request.method, paramDict, result);
                 responseJson = JsonHelper.CreateSuccessResponse(request.id, result);
@@ -103,7 +103,13 @@ namespace UnityMcpPro
             if (!_handlers.TryGetValue(method, out var handler))
                 throw new ArgumentException($"Method not found: {method}");
 
-            return handler(parameters);
+            return Run(handler, parameters);
+        }
+
+        private static object Run(Func<Dictionary<string, object>, object> handler, Dictionary<string, object> parameters)
+        {
+            try { return handler(parameters); }
+            finally { BaseCommand.KeepPrefabOverrides(); }
         }
     }
 }

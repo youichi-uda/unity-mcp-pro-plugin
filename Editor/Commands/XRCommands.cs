@@ -48,6 +48,11 @@ namespace UnityMcpPro
                 throw new InvalidOperationException(
                     "XR Interaction Toolkit not found. Install 'com.unity.xr.interaction.toolkit' via Package Manager.");
 
+            var modeProperty = xrOriginType.GetProperty("RequestedTrackingOriginMode") ?? xrOriginType.GetProperty("requestedTrackingOriginMode")
+                ?? throw new InvalidOperationException($"This version of {xrOriginType.Name} is not supported: its tracking origin mode was not found");
+            if (!Enum.TryParse(modeProperty.PropertyType, trackingOrigin, true, out object originMode))
+                throw new ArgumentException($"Unknown tracking_origin: {trackingOrigin}. Use: Floor, Device");
+
             var warnings = new List<string>();
             // A new camera is the main camera, so look for the old one before making it.
             var defaultCam = Camera.main;
@@ -92,10 +97,8 @@ namespace UnityMcpPro
             var xrOriginGo = xrOriginComp.gameObject;
 
             // An origin that was already there keeps what the call leaves out.
-            string modeName = xrOriginType.GetProperty("RequestedTrackingOriginMode") != null
-                ? "RequestedTrackingOriginMode" : "requestedTrackingOriginMode";
             if (created || p.ContainsKey("tracking_origin"))
-                Member.Set(xrOriginComp, modeName, Enum.Parse(Member.Get(xrOriginComp, modeName).GetType(), trackingOrigin, true));
+                Member.Set(xrOriginComp, modeProperty.Name, originMode);
 
             var controllersAdded = new List<string>();
             if (controllers && (created || p.ContainsKey("controllers")))
@@ -131,8 +134,9 @@ namespace UnityMcpPro
                 { "xr_origin", xrOriginGo.name },
                 { "mode", mode },
                 { "created", created },
-                { "tracking_origin", Member.Get(xrOriginComp, modeName).ToString() },
-                { "controllers_added", controllersAdded },
+                { "tracking_origin", modeProperty.GetValue(xrOriginComp).ToString() },
+                { "controllers_added", controllersAdded.Count > 0 },
+                { "new_controllers", controllersAdded },
                 { "path", GetGameObjectPath(xrOriginGo) },
                 { "warnings", warnings }
             };
@@ -165,7 +169,8 @@ namespace UnityMcpPro
 
             var interactorType = FindXRType(interactorName)
                 ?? throw new InvalidOperationException($"{interactorName} not found in this version of XR Interaction Toolkit");
-            if (go.GetComponent(interactorType) == null) Undo.AddComponent(go, interactorType);
+            if (go.GetComponent(interactorType) == null && Undo.AddComponent(go, interactorType) == null)
+                throw new InvalidOperationException($"Unity refused to add {interactorName} to '{go.name}' (see the console)");
 
             // A direct interactor touches things with a trigger collider.
             if (interactorName == "XRDirectInteractor" && !go.GetComponents<Collider>().Any(c => c.isTrigger))
@@ -418,11 +423,18 @@ namespace UnityMcpPro
             }
 
             var warnings = new List<string>();
+            if (FindXRType(interactorTypeName) == null)
+                throw new InvalidOperationException($"{interactorTypeName} not found in this version of XR Interaction Toolkit; nothing was changed");
+            // An object can have only one interactor, so the new kind takes the place of the old one.
+            foreach (var other in controllerGo.GetComponents<Component>().Where(c => c != null).ToList())
+            {
+                string otherName = other.GetType().Name;
+                if (otherName == interactorTypeName ||
+                    (otherName != "XRDirectInteractor" && otherName != "XRRayInteractor" && otherName != "XRPokeInteractor")) continue;
+                Undo.DestroyObjectImmediate(other);
+                warnings.Add($"{interactorTypeName} took the place of {otherName}, whose settings are gone (undo brings them back).");
+            }
             SetUpController(controllerGo, hand, interactorTypeName, warnings);
-            var others = controllerGo.GetComponents<Component>().Where(c => c != null).Select(c => c.GetType().Name)
-                .Where(n => n != interactorTypeName && (n == "XRDirectInteractor" || n == "XRRayInteractor" || n == "XRPokeInteractor")).ToList();
-            if (others.Count > 0)
-                warnings.Add($"The controller also still has {string.Join(", ", others)}. Remove it if this one takes its place.");
 
             if (model != null)
             {

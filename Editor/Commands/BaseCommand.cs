@@ -157,17 +157,46 @@ namespace UnityMcpPro
             if (twice != null)
                 throw new ArgumentException($"The script would declare '{twice}' twice; nothing was written. Use another file name or state name.");
 
+            bool Declares(string code, string name)
+                => System.Text.RegularExpressions.Regex.IsMatch(code, $@"\b(class|struct|interface|enum)\s+{name}\b");
+
             foreach (string name in names)
             {
+                var builtIn = AssemblyCompat.GetAssemblies()
+                    .Select(a => a.GetType("UnityEngine." + name) ?? a.GetType("UnityEditor." + name)).FirstOrDefault(type => type != null && type.IsPublic);
+                if (builtIn != null)
+                    throw new ArgumentException($"The script would declare '{name}', and scripts that use Unity's own {builtIn.FullName} would " +
+                        "get this one instead; nothing was written. Use another file name.");
+
+                // Written by an earlier command and not compiled yet, so no assembly has it.
+                string other = !_written.TryGetValue(name, out var paths) ? null : paths.Except(scriptPaths).FirstOrDefault(path =>
+                {
+                    string file = System.IO.Path.Combine(Application.dataPath, "..", path);
+                    return System.IO.File.Exists(file) && Declares(System.IO.File.ReadAllText(file), name);
+                });
+                if (other != null)
+                    throw new InvalidOperationException($"{other} already declares '{name}'; nothing was written, because a second one " +
+                        "would stop every script from compiling. Use another file name in script_path.");
+
                 var taken = AssemblyCompat.GetAssemblies().Select(a => a.GetType(name)).FirstOrDefault(type => type != null &&
                     (type.IsPublic || type.Assembly.GetName().Name.StartsWith("Assembly-CSharp")));
-                if (taken == null || System.Text.RegularExpressions.Regex.IsMatch(replaced,
-                        $@"\b(class|struct|interface|enum)\s+{name}\b")) continue;
+                if (taken == null || Declares(replaced, name)) continue;
                 throw new InvalidOperationException(
                     $"The project already has a type named '{name}' (in {taken.Assembly.GetName().Name}); nothing was written, " +
                     "because a second one would stop every script from compiling. Use another file name in script_path, or edit the script that is there.");
             }
+
+            foreach (string name in names)
+            {
+                if (!_written.TryGetValue(name, out var paths)) _written[name] = paths = new HashSet<string>();
+                paths.UnionWith(scriptPaths);
+            }
         }
+
+        /// <summary>Type names of generated scripts and the files of that command. Emptied when Unity loads the compiled scripts.</summary>
+        private static readonly Dictionary<string, HashSet<string>> _written = new Dictionary<string, HashSet<string>>();
+
+        protected static bool IsWritten(string typeName) => _written.ContainsKey(typeName);
 
         /// <summary>
         /// Renames the types in generated code: the main one to the file's name and, when that is
@@ -204,6 +233,21 @@ namespace UnityMcpPro
         protected static void RecordUndo(UnityEngine.Object obj, string actionName)
         {
             Undo.RecordObject(obj, $"MCP: {actionName}");
+            _changed.Add(obj);
+        }
+
+        private static readonly List<UnityEngine.Object> _changed = new List<UnityEngine.Object>();
+
+        /// <summary>
+        /// Called after each command. A value set on a prefab instance from code is only kept in
+        /// the scene file when Unity is told about it.
+        /// </summary>
+        internal static void KeepPrefabOverrides()
+        {
+            foreach (var obj in _changed)
+                if (obj != null && PrefabUtility.IsPartOfPrefabInstance(obj))
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(obj);
+            _changed.Clear();
         }
 
         /// <summary>

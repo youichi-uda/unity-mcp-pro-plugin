@@ -469,10 +469,20 @@ namespace UnityMcpPro
             projectLocale.SetValue(null, locale);
 
             var getSelectors = _localizationSettingsType.GetMethod("GetStartupLocaleSelectors", Type.EmptyTypes);
-            var selectors = (getSelectors?.Invoke(settings, null) as System.Collections.IEnumerable)?.Cast<object>()
-                .Where(s => s != null).ToList() ?? new List<object>();
-            var specific = selectors.FirstOrDefault(s => s.GetType().Name == "SpecificLocaleSelector");
-            if (specific != null) Member.Set(specific, "LocaleId", Member.Get(locale, "Identifier"));
+            var selectorList = getSelectors?.Invoke(settings, null) as System.Collections.IList;
+            var selectorType = _localizationSettingsType.Assembly.GetType("UnityEngine.Localization.Settings.SpecificLocaleSelector");
+            if (selectorList == null || selectorType == null)
+                throw new InvalidOperationException("This version of the Localization package is not supported: the startup selectors were not found");
+            var selectors = selectorList.Cast<object>().Where(s => s != null).ToList();
+            var specific = selectors.FirstOrDefault(s => s.GetType() == selectorType);
+            if (specific == null)
+            {
+                // Without it no selector would choose this locale.
+                specific = Activator.CreateInstance(selectorType);
+                selectorList.Add(specific);
+                selectors.Add(specific);
+            }
+            Member.Set(specific, "LocaleId", Member.Get(locale, "Identifier"));
             EditorUtility.SetDirty(settings);
 
             var earlier = selectors.TakeWhile(s => s != specific).Select(s => s.GetType().Name).ToList();

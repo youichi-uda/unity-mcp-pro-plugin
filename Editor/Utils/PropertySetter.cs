@@ -27,12 +27,7 @@ namespace UnityMcpPro
             if (comp is Transform && (name == "parent" || name == "parentInternal"))
                 throw new ArgumentException("Use move_gameobject to change the parent, so that it can be undone");
             if (SetSerialized(comp, name, value)) return;
-            if (SetMember(comp, name, value))
-            {
-                // Without this a prefab instance goes back to the prefab's value when the scene is opened again.
-                if (PrefabUtility.IsPartOfPrefabInstance(comp)) PrefabUtility.RecordPrefabInstancePropertyModifications(comp);
-                return;
-            }
+            if (SetMember(comp, name, value)) return;
 
             if (name.Length > 0 && SetSerialized(comp, "m_" + char.ToUpperInvariant(name[0]) + name.Substring(1), value)) return;
 

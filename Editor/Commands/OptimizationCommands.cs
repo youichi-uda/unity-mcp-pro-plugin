@@ -164,8 +164,9 @@ namespace UnityMcpPro
             bool assigned = current.Any(l => l.renderers != null && l.renderers.Any(r => r != null));
 
             LOD[] lods;
+            bool keep = assigned && !GetBoolParam(p, "overwrite");
             string message;
-            if (assigned && !GetBoolParam(p, "overwrite"))
+            if (keep)
             {
                 // Someone set this group up: only the switch heights change, never who is in a level.
                 if (transitions == null || transitions.Length != current.Length)
@@ -210,7 +211,8 @@ namespace UnityMcpPro
             else
                 RecordUndo(lodGroup, "Generate LOD Group");
             lodGroup.SetLODs(lods);
-            lodGroup.RecalculateBounds();
+            // The size and reference point may have been set by hand.
+            if (!keep) lodGroup.RecalculateBounds();
             EditorUtility.SetDirty(lodGroup);
 
             var written = lodGroup.GetLODs();

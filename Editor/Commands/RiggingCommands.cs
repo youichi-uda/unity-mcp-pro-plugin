@@ -179,6 +179,8 @@ namespace UnityMcpPro
             return result;
         }
 
+        private static bool IsBelow(Transform bone, Transform above) => bone != above && bone.IsChildOf(above);
+
         private static Transform FindOptional(string path)
             => string.IsNullOrEmpty(path) ? null : FindGameObject(path).transform;
 
@@ -197,13 +199,15 @@ namespace UnityMcpPro
                     rootBone = rootBone != null ? rootBone : midBone != null ? midBone.parent : null;
                     if (midBone == null || rootBone == null)
                         throw new ArgumentException("TwoBoneIK needs two bones above constraint_target (the end bone), or mid_bone and root_bone");
+                    if (!IsBelow(bone, midBone) || !IsBelow(midBone, rootBone))
+                        throw new ArgumentException("The bones must be a chain: constraint_target below mid_bone below root_bone");
                     references["m_Root"] = rootBone;
                     references["m_Mid"] = midBone;
                     references["m_Tip"] = bone;
                     break;
                 case "ChainIK":
-                    if (rootBone == null || rootBone == bone || !bone.IsChildOf(rootBone))
-                        throw new ArgumentException("ChainIK needs root_bone: the first bone of the chain, above constraint_target");
+                    if (rootBone == null || !IsBelow(bone, rootBone) || bone.parent == rootBone)
+                        throw new ArgumentException("ChainIK needs root_bone: the first bone of the chain, at least two levels above constraint_target");
                     references["m_Root"] = rootBone;
                     references["m_Tip"] = bone;
                     break;

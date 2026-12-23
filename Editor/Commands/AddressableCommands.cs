@@ -280,6 +280,7 @@ namespace UnityMcpPro
             {
                 { "success", true },
                 { "clean", clean },
+                { "result", build.ToString() },
                 { "output_path", Member.Get(build, "OutputPath") },
                 { "duration_seconds", Member.Get(build, "Duration") },
                 { "message", $"Addressables build completed{(clean ? " (clean)" : "")}" }

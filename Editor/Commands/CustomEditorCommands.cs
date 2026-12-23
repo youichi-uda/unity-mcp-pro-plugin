@@ -76,7 +76,7 @@ namespace UnityMcpPro
             sb.AppendLine("using UnityEngine;");
             sb.AppendLine();
             sb.AppendLine($"[CustomEditor(typeof({typeReference}))]");
-            sb.AppendLine($"public class {editorClass} : Editor");
+            sb.AppendLine($"public class {editorClass} : UnityEditor.Editor");
             sb.AppendLine("{");
 
             // Declare SerializedProperty fields
@@ -459,6 +459,7 @@ namespace UnityMcpPro
         /// <summary>A button for a missing method would not compile, and a missing field fails each time the inspector draws.</summary>
         private static void CheckInspectorFields(Type targetType, List<object> fields)
         {
+            var members = new HashSet<string>();
             foreach (var field in (fields ?? new List<object>()).OfType<Dictionary<string, object>>())
             {
                 string name = GetStringParam(field, "name", "");
@@ -476,6 +477,8 @@ namespace UnityMcpPro
                     found = t.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly) != null;
                 if (!found)
                     throw new ArgumentException($"{targetType.Name} has no field '{name}'; nothing was written");
+                if (!members.Add("_" + name) || (type == "foldout" && !members.Add("_show" + name)))
+                    throw new ArgumentException($"The field '{name}' is listed twice; nothing was written");
             }
         }
 
@@ -504,7 +507,7 @@ namespace UnityMcpPro
             string drawerClass = ClassNameOf(scriptPath);
             RefuseTakenTypeNames(new[] { drawerClass }, scriptPath);
             sb.AppendLine($"[CustomPropertyDrawer(typeof({CodeName(type)}))]");
-            sb.AppendLine($"public class {drawerClass} : PropertyDrawer");
+            sb.AppendLine($"public class {drawerClass} : UnityEditor.PropertyDrawer");
             sb.AppendLine("{");
 
             if (layout == "single_line")
