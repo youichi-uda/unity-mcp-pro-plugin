@@ -104,8 +104,8 @@ namespace UnityMcpPro
             Undo.RegisterCreatedObjectUndo(go, "MCP: Add Volume");
 
             var volume = go.AddComponent(volumeType);
-            SetMember(volume, "isGlobal", isGlobal);
-            SetMember(volume, "priority", priority);
+            Member.Set(volume, "isGlobal", isGlobal);
+            Member.Set(volume, "priority", priority);
 
             // If not global, add a BoxCollider for the local volume bounds
             if (!isGlobal)
@@ -119,15 +119,15 @@ namespace UnityMcpPro
             // in memory.
             if (profile == null)
                 profile = SaveProfileFor(volume, ScriptableObject.CreateInstance(GetVolumeProfileType()));
-            SetMember(volume, "sharedProfile", profile);
+            Member.Set(volume, "sharedProfile", profile);
 
             return new Dictionary<string, object>
             {
                 { "success", true },
                 { "name", go.name },
                 { "path", GetGameObjectPath(go) },
-                { "isGlobal", GetMember(volume, "isGlobal") },
-                { "priority", GetMember(volume, "priority") },
+                { "isGlobal", Member.Get(volume, "isGlobal") },
+                { "priority", Member.Get(volume, "priority") },
                 { "hasProfile", true },
                 { "profilePath", AssetDatabase.GetAssetPath(profile) }
             };
@@ -176,30 +176,6 @@ namespace UnityMcpPro
 
         // --- Volume profiles ---
 
-        /// <summary>
-        /// Some members are fields in one version of the render pipeline and properties in
-        /// another. Never skips: a member that isn't there is an error.
-        /// </summary>
-        private static void SetMember(object target, string name, object value)
-        {
-            var type = target.GetType();
-            var property = type.GetProperty(name, BindingFlags.Public | BindingFlags.Instance);
-            if (property != null && property.CanWrite) { property.SetValue(target, value); return; }
-            var field = type.GetField(name, BindingFlags.Public | BindingFlags.Instance);
-            if (field == null) throw new MissingMemberException(type.Name, name);
-            field.SetValue(target, value);
-        }
-
-        private static object GetMember(object target, string name)
-        {
-            var type = target.GetType();
-            var property = type.GetProperty(name, BindingFlags.Public | BindingFlags.Instance);
-            if (property != null) return property.GetValue(target);
-            var field = type.GetField(name, BindingFlags.Public | BindingFlags.Instance);
-            if (field == null) throw new MissingMemberException(type.Name, name);
-            return field.GetValue(target);
-        }
-
         private static Component FindVolume(string targetPath)
         {
             var volume = FindGameObject(targetPath).GetComponent(GetVolumeType());
@@ -216,7 +192,7 @@ namespace UnityMcpPro
         {
             var has = volume.GetType().GetMethod("HasInstantiatedProfile", Type.EmptyTypes);
             if (has == null) throw new MissingMethodException(volume.GetType().Name, "HasInstantiatedProfile");
-            return (bool)has.Invoke(volume, null) ? GetMember(volume, "profile") as ScriptableObject : null;
+            return (bool)has.Invoke(volume, null) ? Member.Get(volume, "profile") as ScriptableObject : null;
         }
 
         /// <summary>
@@ -226,7 +202,7 @@ namespace UnityMcpPro
         private static ScriptableObject GetEditableProfile(Component volume, out string note)
         {
             note = null;
-            var shared = GetMember(volume, "sharedProfile") as ScriptableObject;
+            var shared = Member.Get(volume, "sharedProfile") as ScriptableObject;
             var copy = GetProfileCopy(volume);
 
             if (copy != null && Application.isPlaying)
@@ -240,7 +216,7 @@ namespace UnityMcpPro
                 // A Volume without a profile, or one from 1.5.2 and older whose profile was never saved.
                 shared = SaveProfileFor(volume, copy != null ? copy : ScriptableObject.CreateInstance(GetVolumeProfileType()));
                 RecordUndo(volume, "Assign Volume Profile");
-                SetMember(volume, "sharedProfile", shared);
+                Member.Set(volume, "sharedProfile", shared);
                 PrefabUtility.RecordPrefabInstancePropertyModifications(volume);
                 EditorUtility.SetDirty(volume);
                 note = "The Volume had no saved profile; one was created and assigned.";
@@ -249,7 +225,7 @@ namespace UnityMcpPro
             {
                 note = "The Volume was showing an unsaved copy of its profile; it now shows the profile asset.";
             }
-            if (copy != null) SetMember(volume, "profile", null);
+            if (copy != null) Member.Set(volume, "profile", null);
 
             string path = AssetDatabase.GetAssetPath(shared);
             if (!string.IsNullOrEmpty(path) && !AssetDatabase.IsOpenForEdit(shared))
@@ -299,7 +275,7 @@ namespace UnityMcpPro
         }
 
         private static System.Collections.IList GetEffects(ScriptableObject profile)
-            => (System.Collections.IList)GetMember(profile, "components");
+            => (System.Collections.IList)Member.Get(profile, "components");
 
         /// <summary>The effect of exactly this type, added (and put in the asset file) when missing.</summary>
         private static ScriptableObject GetOrAddEffect(ScriptableObject profile, Type effectType)
@@ -464,14 +440,14 @@ namespace UnityMcpPro
                         { "enabled", (vol as Behaviour)?.enabled ?? false }
                     };
 
-                    info["isGlobal"] = GetMember(vol, "isGlobal");
+                    info["isGlobal"] = Member.Get(vol, "isGlobal");
 
-                    info["priority"] = GetMember(vol, "priority");
-                    info["weight"] = GetMember(vol, "weight");
+                    info["priority"] = Member.Get(vol, "priority");
+                    info["weight"] = Member.Get(vol, "weight");
 
                     // What the Volume shows now: its in-memory copy when there is one, else the asset.
                     var copy = GetProfileCopy(vol);
-                    var profile = copy != null ? copy : GetMember(vol, "sharedProfile") as ScriptableObject;
+                    var profile = copy != null ? copy : Member.Get(vol, "sharedProfile") as ScriptableObject;
                     info["profileSaved"] = copy == null && profile != null;
 
                     if (profile != null)
@@ -614,7 +590,7 @@ namespace UnityMcpPro
                     continue;
                 }
                 var effect = GetOrAddEffect(profile, effectType);
-                SetMember(effect, "active", true);
+                Member.Set(effect, "active", true);
                 SetVolumeParameters(effect, effectDef.Value, effectDef.Key + ".", values, failed);
                 applied.Add(effect);
             }
