@@ -116,6 +116,35 @@ namespace UnityMcpPro.Tests
         }
 
         [Test]
+        public void PlayModeWarning_OnlyOnSceneChanges()
+        {
+            var changed = new Dictionary<string, object> { { "success", true }, { "warning", "first." } };
+            CommandRouter.AddPlayModeWarning("set_transform", null, changed);
+            Assert.AreEqual("first. " + CommandRouter.PlayModeWarning, changed["warning"]);
+
+            var read = new Dictionary<string, object> { { "success", true } };
+            CommandRouter.AddPlayModeWarning("get_hierarchy", null, read);
+            Assert.IsFalse(read.ContainsKey("warning"));
+
+            var failed = new Dictionary<string, object> { { "success", false } };
+            CommandRouter.AddPlayModeWarning("set_transform", null, failed);
+            Assert.IsFalse(failed.ContainsKey("warning"));
+        }
+
+        [TestCase("set_transform", true)]
+        [TestCase("get_hierarchy", false)]
+        public void PlayModeWarning_LooksInsideABatch(string inner, bool expected)
+        {
+            var batch = new Dictionary<string, object>
+            {
+                { "commands", new List<object> { new Dictionary<string, object> { { "method", inner } } } }
+            };
+            var answer = new Dictionary<string, object> { { "succeeded", 1 } };
+            CommandRouter.AddPlayModeWarning("batch_execute", batch, answer);
+            Assert.AreEqual(expected, answer.ContainsKey("warning"));
+        }
+
+        [Test]
         public void Dispatch_PassesParamsToHandler()
         {
             Dictionary<string, object> receivedParams = null;
