@@ -554,6 +554,7 @@ namespace UnityMcpPro
             // Parse default value
             object parsedDefault = ParseDefaultValue(defaultValue, resolvedType);
             string note = null;
+            object held;
 
             if (scope.Equals("Graph", StringComparison.OrdinalIgnoreCase))
             {
@@ -563,18 +564,18 @@ namespace UnityMcpPro
                 if (graph == null)
                     throw new InvalidOperationException("Could not access graph");
 
-                SetVariable(Member.Get(graph, "variables"), variableName, parsedDefault, resolvedType, defaultValue != null, ref note);
+                held = SetVariable(Member.Get(graph, "variables"), variableName, parsedDefault, resolvedType, defaultValue != null, ref note);
                 EditorUtility.SetDirty(asset);
             }
             else if (scope.Equals("Scene", StringComparison.OrdinalIgnoreCase))
             {
-                SetVariable(GetVariables("ActiveScene"), variableName, parsedDefault, resolvedType, defaultValue != null, ref note);
+                held = SetVariable(GetVariables("ActiveScene"), variableName, parsedDefault, resolvedType, defaultValue != null, ref note);
                 UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(UnityEngine.SceneManagement.SceneManager.GetActiveScene());
                 note = note ?? "The variable is in the open scene. Save the scene to keep it.";
             }
             else if (scope.Equals("Application", StringComparison.OrdinalIgnoreCase))
             {
-                SetVariable(GetVariables("Application"), variableName, parsedDefault, resolvedType, defaultValue != null, ref note);
+                held = SetVariable(GetVariables("Application"), variableName, parsedDefault, resolvedType, defaultValue != null, ref note);
                 SaveApplicationVariables();
             }
             else
@@ -593,7 +594,7 @@ namespace UnityMcpPro
                 { "variable_name", variableName },
                 { "variable_type", variableType },
                 { "scope", scope },
-                { "default_value", note != null && note.Contains("already there") ? null : parsedDefault == null ? null : Convert.ToString(parsedDefault, System.Globalization.CultureInfo.InvariantCulture) }
+                { "default_value", held == null ? null : Convert.ToString(held, System.Globalization.CultureInfo.InvariantCulture) }
             };
             if (note != null) result["message"] = note;
             return result;
@@ -603,21 +604,29 @@ namespace UnityMcpPro
             => FindVSType("Variables")?.GetProperty(scope, BindingFlags.Public | BindingFlags.Static)?.GetValue(null)
                 ?? throw new InvalidOperationException($"This version of Visual Scripting is not supported: Variables.{scope} was not found");
 
-        private static void SetVariable(object declarations, string name, object value, Type type, bool hasValue, ref string note)
+        /// <summary>Returns the value the variable holds afterwards.</summary>
+        private static object SetVariable(object declarations, string name, object value, Type type, bool hasValue, ref string note)
         {
             var isDefined = declarations.GetType().GetMethod("IsDefined", new[] { typeof(string) });
             if (isDefined == null)
                 throw new InvalidOperationException("This version of Visual Scripting is not supported: the variable could not be looked up");
-            if (!hasValue && (bool)isDefined.Invoke(declarations, new object[] { name }))
-            {
-                note = $"'{name}' was already there; it was not changed. Pass default_value to set it.";
-                return;
-            }
-
             var set = declarations.GetType().GetMethod("Set", new[] { typeof(string), typeof(object) });
             var get = declarations.GetType().GetMethod("GetDeclaration", new[] { typeof(string) });
             if (set == null || get == null)
                 throw new InvalidOperationException("This version of Visual Scripting is not supported: the variable could not be set");
+            if (!hasValue && (bool)isDefined.Invoke(declarations, new object[] { name }))
+            {
+                var existing = get.Invoke(declarations, new object[] { name });
+                object current = Member.Get(existing, "value");
+                var currentType = current?.GetType() ?? (Member.TypeOf(existing.GetType(), "typeHandle") == null ? null
+                    : Type.GetType(Member.Get(existing, "typeHandle.Identification") as string ?? ""));
+                if (currentType != null && !type.IsAssignableFrom(currentType))
+                    throw new InvalidOperationException($"'{name}' is already there as {currentType.Name}; nothing was changed. " +
+                        "Use another name, or pass default_value to replace it.");
+                note = $"'{name}' was already there; it was not changed. Pass default_value to set it.";
+                return current;
+            }
+
             set.Invoke(declarations, new[] { name, value });
 
             // An empty GameObject variable would lose its type, which its value can't tell.
@@ -625,6 +634,7 @@ namespace UnityMcpPro
             var handle = FindVSType("SerializableType")?.GetConstructor(new[] { typeof(string) });
             if (handle != null && declaration.GetType().GetProperty("typeHandle") != null)
                 Member.Set(declaration, "typeHandle", handle.Invoke(new object[] { type.AssemblyQualifiedName }));
+            return value;
         }
 
         /// <summary>Visual Scripting loads application variables from this asset; until it exists they are only in memory.</summary>

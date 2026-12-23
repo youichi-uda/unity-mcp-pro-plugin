@@ -62,7 +62,7 @@ namespace UnityMcpPro
 
                 if (newName != oldName)
                 {
-                    Undo.RecordObject(t.gameObject, "MCP: Batch Rename");
+                    RecordUndo(t.gameObject, "Batch Rename");
                     t.name = newName;
                     renamed++;
                 }
@@ -118,7 +118,7 @@ namespace UnityMcpPro
 
         private static void SetLayerRecursive(GameObject go, int layer, bool includeChildren, ref int count)
         {
-            Undo.RecordObject(go, "MCP: Batch Set Layer");
+            RecordUndo(go, "Batch Set Layer");
             go.layer = layer;
             count++;
 
@@ -145,7 +145,7 @@ namespace UnityMcpPro
 
             foreach (var go in targets)
             {
-                Undo.RecordObject(go, "MCP: Batch Set Tag");
+                RecordUndo(go, "Batch Set Tag");
                 go.tag = tag;
                 modified++;
             }
@@ -201,7 +201,7 @@ namespace UnityMcpPro
 
         private static void SetStaticRecursive(GameObject go, StaticEditorFlags flags, bool includeChildren, ref int count)
         {
-            Undo.RecordObject(go, "MCP: Batch Set Static");
+            RecordUndo(go, "Batch Set Static");
             GameObjectUtility.SetStaticEditorFlags(go, flags);
             count++;
 
@@ -243,7 +243,8 @@ namespace UnityMcpPro
 
             var result = new Dictionary<string, object>
             {
-                { "success", true },
+                // Not a success when one was refused, so that batch_execute stops there.
+                { "success", refused.Count == 0 },
                 { "added", comps.Count },
                 { "component", componentType.Name }
             };

@@ -325,7 +325,7 @@ namespace UnityMcpPro
         {
             bool hasW = value is Dictionary<string, object> dict && dict.ContainsKey("w");
             string text = hasW ? NumberText(value, "x", "y", "z", "w") : NumberText(value, "x", "y", "z");
-            int count = text.Split(',').Length;
+            int count = TypeParser.ExtractNumbers(text).Length;
             if (count == 3) return Quaternion.Euler(TypeParser.ParseVector3(text));
             if (count != 4) throw new ArgumentException("A rotation needs 3 numbers (Euler angles) or 4 (x, y, z, w)");
             var v = TypeParser.ParseVector4(text);

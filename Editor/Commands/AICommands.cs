@@ -45,6 +45,15 @@ namespace UnityMcpPro
             return null;
         }
 
+        /// <summary>Where the script that WriteSharedScript wrote or kept is.</summary>
+        private static string SharedScriptPath(string scriptPath)
+        {
+            if (File.Exists(Path.Combine(ProjectRoot, scriptPath))) return scriptPath;
+            string className = Path.GetFileNameWithoutExtension(scriptPath);
+            return AssetDatabase.FindAssets(className + " t:MonoScript").Select(AssetDatabase.GUIDToAssetPath)
+                .FirstOrDefault(path => AssetDatabase.LoadAssetAtPath<MonoScript>(path)?.GetClass()?.FullName == className) ?? scriptPath;
+        }
+
         private static bool HasType(string name)
             => AssemblyCompat.GetAssemblies().Any(a => a.GetType(name) != null);
 
@@ -317,6 +326,7 @@ namespace UnityMcpPro
             string scriptPath = "Assets/Scripts/AI/WaypointPath.cs";
             string content = GenerateWaypointPathScript(loop, color);
             string kept = WriteSharedScript(p, scriptPath, content, "loop and color");
+            scriptPath = SharedScriptPath(scriptPath);
 
             var result = new Dictionary<string, object>
             {
@@ -508,6 +518,16 @@ namespace UnityMcpPro
                     waypointType.GetMethod("GetCurrentWaypoint", Type.EmptyTypes)?.ReturnType != typeof(Vector3)))
                 throw new InvalidOperationException("The project has its own WaypointPath class, which the generated agent can't use " +
                     "(it needs Count, GetNextWaypoint() and GetCurrentWaypoint()); nothing was changed. Rename that class first.");
+            // Not compiled as a class outside any namespace: the file may still wait for compilation, or hold another class.
+            string waypointFile = Path.Combine(ProjectRoot, "Assets/Scripts/AI/WaypointPath.cs");
+            if (waypointType == null && File.Exists(waypointFile))
+            {
+                string code = File.ReadAllText(waypointFile);
+                if (System.Text.RegularExpressions.Regex.IsMatch(code, @"\bnamespace\s") || !code.Contains("class WaypointPath") ||
+                    !code.Contains("int Count") || !code.Contains("Vector3 GetNextWaypoint()") || !code.Contains("Vector3 GetCurrentWaypoint()"))
+                    throw new InvalidOperationException("Assets/Scripts/AI/WaypointPath.cs is not the WaypointPath class that the generated agent uses; " +
+                        "nothing was changed. Move or rename that file first.");
+            }
 
             // Add NavMeshAgent if not present
             var agent = go.GetComponent<NavMeshAgent>();
@@ -881,6 +901,7 @@ namespace UnityMcpPro
             string scriptPath = "Assets/Scripts/AI/PatrolBehavior.cs";
             string content = GeneratePatrolBehaviorScript(waitTime);
             string kept = WriteSharedScript(p, scriptPath, content, "wait_time");
+            scriptPath = SharedScriptPath(scriptPath);
 
             var result = new Dictionary<string, object>
             {

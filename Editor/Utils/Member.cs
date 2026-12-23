@@ -40,6 +40,10 @@ namespace UnityMcpPro
             return target;
         }
 
+        /// <summary>Null when the type has no such member.</summary>
+        public static Type TypeOf(Type type, string name)
+            => type.GetProperty(name, PublicInstance)?.PropertyType ?? type.GetField(name, PublicInstance)?.FieldType;
+
         private static void SetOne(object target, string name, object value)
         {
             var type = target.GetType();

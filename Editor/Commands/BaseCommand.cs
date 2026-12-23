@@ -143,14 +143,24 @@ namespace UnityMcpPro
             return name;
         }
 
+        /// <summary>Namespaces that scripts, the generated ones too, have a using for. A type outside any namespace hides theirs.</summary>
+        private static readonly string[] ImportedNamespaces =
+        {
+            "UnityEngine", "UnityEngine.AI", "UnityEngine.Events", "UnityEngine.UI", "UnityEngine.SceneManagement", "UnityEditor", "TMPro",
+            "System", "System.Collections", "System.Collections.Generic", "System.Linq", "Unity.Burst", "Unity.Collections",
+            "Unity.Entities", "Unity.Mathematics", "Unity.Transforms", "Unity.Netcode"
+        };
+
         /// <summary>
         /// Call before writing a script. A second type with the same name in the project stops
         /// all of its scripts from compiling. Types that the files being replaced declare are fine.
         /// </summary>
         protected static void RefuseTakenTypeNames(IEnumerable<string> typeNames, params string[] scriptPaths)
         {
+            // The commands put Assets/ in front of a path that lacks it, so compare them that way.
+            scriptPaths = scriptPaths.Select(path => System.IO.Path.GetFullPath(System.IO.Path.Combine(ProjectRoot,
+                path.StartsWith("Assets/") ? path : "Assets/" + path))).ToArray();
             string replaced = string.Join("\n", scriptPaths
-                .Select(path => System.IO.Path.Combine(Application.dataPath, "..", path))
                 .Where(System.IO.File.Exists).Select(System.IO.File.ReadAllText));
             var names = typeNames.ToList();
             string twice = names.GroupBy(n => n).FirstOrDefault(g => g.Count() > 1)?.Key;
@@ -163,19 +173,16 @@ namespace UnityMcpPro
             foreach (string name in names)
             {
                 var builtIn = AssemblyCompat.GetAssemblies()
-                    .Select(a => a.GetType("UnityEngine." + name) ?? a.GetType("UnityEditor." + name)).FirstOrDefault(type => type != null && type.IsPublic);
+                    .SelectMany(a => ImportedNamespaces.Select(space => a.GetType(space + "." + name))).FirstOrDefault(type => type != null && type.IsPublic);
                 if (builtIn != null)
-                    throw new ArgumentException($"The script would declare '{name}', and scripts that use Unity's own {builtIn.FullName} would " +
+                    throw new ArgumentException($"The script would declare '{name}', and scripts that use {builtIn.FullName} would " +
                         "get this one instead; nothing was written. Use another file name.");
 
                 // Written by an earlier command and not compiled yet, so no assembly has it.
-                string other = !_written.TryGetValue(name, out var paths) ? null : paths.Except(scriptPaths).FirstOrDefault(path =>
-                {
-                    string file = System.IO.Path.Combine(Application.dataPath, "..", path);
-                    return System.IO.File.Exists(file) && Declares(System.IO.File.ReadAllText(file), name);
-                });
+                string other = !_written.TryGetValue(name, out var paths) ? null : paths.Except(scriptPaths, StringComparer.OrdinalIgnoreCase)
+                    .FirstOrDefault(file => System.IO.File.Exists(file) && Declares(System.IO.File.ReadAllText(file), name));
                 if (other != null)
-                    throw new InvalidOperationException($"{other} already declares '{name}'; nothing was written, because a second one " +
+                    throw new InvalidOperationException($"{other.Substring(ProjectRoot.Length + 1).Replace('\\', '/')} already declares '{name}'; nothing was written, because a second one " +
                         "would stop every script from compiling. Use another file name in script_path.");
 
                 var taken = AssemblyCompat.GetAssemblies().Select(a => a.GetType(name)).FirstOrDefault(type => type != null &&
@@ -195,8 +202,6 @@ namespace UnityMcpPro
 
         /// <summary>Type names of generated scripts and the files of that command. Emptied when Unity loads the compiled scripts.</summary>
         private static readonly Dictionary<string, HashSet<string>> _written = new Dictionary<string, HashSet<string>>();
-
-        protected static bool IsWritten(string typeName) => _written.ContainsKey(typeName);
 
         /// <summary>
         /// Renames the types in generated code: the main one to the file's name and, when that is
@@ -220,8 +225,13 @@ namespace UnityMcpPro
         protected static void AddNextSteps(Dictionary<string, object> result, GameObject target, string scriptPath, params string[] more)
         {
             result["attached"] = false;
+            // No file: the class comes from a compiled library.
             var steps = new List<string>
-                { $"Wait until the script has compiled, then attach {scriptPath} to '{GetGameObjectPath(target)}' with attach_script." };
+            {
+                System.IO.File.Exists(System.IO.Path.Combine(ProjectRoot, scriptPath))
+                    ? $"Wait until the script has compiled, then attach {scriptPath} to '{GetGameObjectPath(target)}' with attach_script."
+                    : $"Add the {System.IO.Path.GetFileNameWithoutExtension(scriptPath)} component to '{GetGameObjectPath(target)}' with add_component."
+            };
             steps.AddRange(more.Where(s => s != null));
             result["next_steps"] = steps;
         }

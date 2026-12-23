@@ -86,15 +86,16 @@ namespace UnityMcpPro
         /// <summary>
         /// Everything `path` can mean, in this order: the active scene before the other loaded ones;
         /// a path from the scene root before the same name or path deeper down. "Level2:/Player"
-        /// looks only in the loaded scene Level2.
+        /// looks only in the loaded scene Level2, and "Assets/B/Level.unity:/Player" in that file
+        /// when several loaded scenes have the same name.
         /// </summary>
         public static List<GameObject> FindAll(string path)
         {
-            for (int i = 0; i < SceneManager.sceneCount; i++)
+            var scenes = Enumerable.Range(0, SceneManager.sceneCount).Select(SceneManager.GetSceneAt).ToList();
+            foreach (Func<Scene, string> label in new Func<Scene, string>[] { s => s.path, s => s.name })
             {
-                var scene = SceneManager.GetSceneAt(i);
-                if (!string.IsNullOrEmpty(scene.name) && path.StartsWith(scene.name + ":/", StringComparison.Ordinal))
-                    return FindIn(scene, path.Substring(scene.name.Length + 1));
+                var named = scenes.Where(s => !string.IsNullOrEmpty(label(s)) && path.StartsWith(label(s) + ":/", StringComparison.Ordinal)).ToList();
+                if (named.Count > 0) return named.SelectMany(s => FindIn(s, path.Substring(label(s).Length + 1))).ToList();
             }
 
             var active = SceneManager.GetActiveScene();
@@ -150,7 +151,11 @@ namespace UnityMcpPro
                 if (SceneManager.sceneCount > 1 && scene.IsValid() && !string.IsNullOrEmpty(scene.name) && scene != SceneManager.GetActiveScene())
                 {
                     var found = FindAll(path);
-                    if (found.Count != 1 || found[0] != go) return scene.name + ":" + path;
+                    if (found.Count != 1 || found[0] != go)
+                    {
+                        bool sameName = Enumerable.Range(0, SceneManager.sceneCount).Count(i => SceneManager.GetSceneAt(i).name == scene.name) > 1;
+                        return (sameName && !string.IsNullOrEmpty(scene.path) ? scene.path : scene.name) + ":" + path;
+                    }
                 }
                 return path;
             }

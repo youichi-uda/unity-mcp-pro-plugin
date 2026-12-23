@@ -357,7 +357,9 @@ namespace UnityMcpPro
             ThrowIfPlaying("add_xr_controller");
 
             string hand = GetStringParam(p, "hand");
-            string controllerType = GetStringParam(p, "controller_type", "Direct");
+            string controllerType = GetStringParam(p, "controller_type");
+            if (controllerType != null && !new[] { "Direct", "Ray", "Poke" }.Contains(controllerType))
+                throw new ArgumentException($"Unknown controller_type: {controllerType}. Use: Direct, Ray, Poke");
             string modelPrefab = GetStringParam(p, "model_prefab");
 
             if (string.IsNullOrEmpty(hand))
@@ -392,6 +394,15 @@ namespace UnityMcpPro
                 }
             }
 
+            // Without controller_type a controller keeps the interactor it has.
+            if (controllerType == null)
+                controllerType = controllerTransform == null ? "Direct" : new[] { "Direct", "Ray", "Poke" }.FirstOrDefault(kind =>
+                    controllerTransform.GetComponents<Component>().Any(c => c != null && c.GetType().Name == $"XR{kind}Interactor")) ?? "Direct";
+            string interactorTypeName = $"XR{controllerType}Interactor";
+            var warnings = new List<string>();
+            if (FindXRType(interactorTypeName) == null)
+                throw new InvalidOperationException($"{interactorTypeName} not found in this version of XR Interaction Toolkit; nothing was changed");
+
             GameObject controllerGo;
             if (controllerTransform != null)
             {
@@ -405,26 +416,6 @@ namespace UnityMcpPro
                 controllerGo.transform.SetParent(cameraOffset, false);
             }
 
-            string interactorTypeName;
-            switch (controllerType)
-            {
-                case "Direct":
-                    interactorTypeName = "XRDirectInteractor";
-                    break;
-                case "Ray":
-                    interactorTypeName = "XRRayInteractor";
-                    break;
-                case "Poke":
-                    interactorTypeName = "XRPokeInteractor";
-                    break;
-                default:
-                    interactorTypeName = "XRDirectInteractor";
-                    break;
-            }
-
-            var warnings = new List<string>();
-            if (FindXRType(interactorTypeName) == null)
-                throw new InvalidOperationException($"{interactorTypeName} not found in this version of XR Interaction Toolkit; nothing was changed");
             // An object can have only one interactor, so the new kind takes the place of the old one.
             foreach (var other in controllerGo.GetComponents<Component>().Where(c => c != null).ToList())
             {

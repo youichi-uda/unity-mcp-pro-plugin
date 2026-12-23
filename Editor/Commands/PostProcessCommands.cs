@@ -222,6 +222,15 @@ namespace UnityMcpPro
                 // Reading `profile` makes the copy when the game has not made one: a change to the
                 // asset would stay after Play Mode and show in every volume that uses it.
                 if (copy == null) copy = (ScriptableObject)Member.Get(volume, "profile");
+                if (AssetDatabase.Contains(copy))
+                {
+                    // The game put an asset there itself. Copy it the way Volume.profile does.
+                    var own = ScriptableObject.CreateInstance(copy.GetType());
+                    foreach (var effect in GetEffects(copy).Cast<UnityEngine.Object>())
+                        if (effect != null) GetEffects(own).Add(UnityEngine.Object.Instantiate(effect));
+                    Member.Set(volume, "profile", own);
+                    copy = own;
+                }
                 note = "The running game uses its own copy of the profile, so only that copy was changed. " + CommandRouter.PlayModeWarning;
                 return copy;
             }
@@ -231,14 +240,15 @@ namespace UnityMcpPro
                 // A Volume without a profile, or one that shows a copy that was never saved (1.5.2
                 // and older made those). The copy holds work, so it becomes the profile.
                 string before = shared == null ? null : AssetDatabase.GetAssetPath(shared);
-                shared = SaveProfileFor(volume, copy != null ? copy : ScriptableObject.CreateInstance(GetVolumeProfileType()));
+                shared = copy != null && AssetDatabase.Contains(copy) ? copy
+                    : SaveProfileFor(volume, copy != null ? copy : ScriptableObject.CreateInstance(GetVolumeProfileType()));
                 RecordUndo(volume, "Assign Volume Profile");
                 Member.Set(volume, "sharedProfile", shared);
                 PrefabUtility.RecordPrefabInstancePropertyModifications(volume);
                 EditorUtility.SetDirty(volume);
-                note = before == null
+                note = copy != null && AssetDatabase.GetAssetPath(copy) == before ? null : before == null
                     ? "The Volume had no saved profile; one was created and assigned."
-                    : $"The Volume was showing an unsaved copy of {before}; the copy was saved as a new profile and assigned, and {before} is as before.";
+                    : $"The Volume was showing an unsaved copy of {before}; it is now assigned as {AssetDatabase.GetAssetPath(shared)}, and {before} is as before.";
             }
             if (copy != null) Member.Set(volume, "profile", null);
 

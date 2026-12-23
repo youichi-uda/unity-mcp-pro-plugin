@@ -137,7 +137,7 @@ namespace UnityMcpPro
         /// <summary>
         /// Extract float numbers from a string, stripping function names like "Vector3(...)"
         /// </summary>
-        private static float[] ExtractNumbers(string value)
+        internal static float[] ExtractNumbers(string value)
         {
             value = value.Trim();
 

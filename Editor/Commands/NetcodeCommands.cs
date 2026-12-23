@@ -56,7 +56,9 @@ namespace UnityMcpPro
             var inUse = managerComp == null || p.ContainsKey("transport") || Member.Get(managerComp, "NetworkConfig") == null
                 ? null : Member.Get(managerComp, "NetworkConfig.NetworkTransport") as Component;
             if (inUse != null) transportType = inUse.GetType();
-            bool hasPort = transportType.GetField("ConnectionData") != null || transportType.GetProperty("ConnectionData") != null;
+            var connectionType = Member.TypeOf(transportType, "ConnectionData");
+            var portType = connectionType != null && connectionType.IsValueType ? Member.TypeOf(connectionType, "Port") : null;
+            bool hasPort = portType == typeof(ushort) || portType == typeof(int) || portType == typeof(uint);
             if (p.ContainsKey("port") && !hasPort)
                 throw new ArgumentException($"{transportType.Name} has no port that this tool can set; nothing was changed. Use update_component.");
             bool created = managerComp == null;
@@ -79,7 +81,7 @@ namespace UnityMcpPro
 
             // What is already set up keeps the settings that the call leaves out.
             if (hasPort && (transportAdded || p.ContainsKey("port")))
-                Member.Set(transportComp, "ConnectionData.Port", (ushort)port);
+                Member.Set(transportComp, "ConnectionData.Port", port);
 
             // Right after AddComponent the config can still be missing.
             if (Member.Get(managerComp, "NetworkConfig") == null)
@@ -101,7 +103,7 @@ namespace UnityMcpPro
                 { "created", created },
                 { "gameObject", managerGo.name },
                 { "transport", Member.Get(managerComp, "NetworkConfig.NetworkTransport").GetType().Name },
-                { "port", hasPort ? (object)(int)(ushort)Member.Get(transportComp, "ConnectionData.Port") : null },
+                { "port", hasPort ? (object)Convert.ToInt64(Member.Get(transportComp, "ConnectionData.Port")) : null },
                 { "max_players", null },
                 { "tick_rate", Convert.ToInt32(Member.Get(managerComp, "NetworkConfig.TickRate")) }
             };
