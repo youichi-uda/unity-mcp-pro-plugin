@@ -57,7 +57,9 @@ namespace UnityMcpPro
                 ? null : Member.Get(managerComp, "NetworkConfig.NetworkTransport") as Component;
             if (inUse != null) transportType = inUse.GetType();
             var connectionType = Member.TypeOf(transportType, "ConnectionData");
-            var portType = connectionType != null && connectionType.IsValueType ? Member.TypeOf(connectionType, "Port") : null;
+            var present = inUse != null ? inUse : managerComp != null ? managerComp.GetComponent(transportType) : null;
+            bool readable = connectionType != null && (connectionType.IsValueType || (present != null && Member.Get(present, "ConnectionData") != null));
+            var portType = readable ? Member.TypeOf(connectionType, "Port") : null;
             bool hasPort = portType == typeof(ushort) || portType == typeof(int) || portType == typeof(uint);
             if (p.ContainsKey("port") && !hasPort)
                 throw new ArgumentException($"{transportType.Name} has no port that this tool can set; nothing was changed. Use update_component.");

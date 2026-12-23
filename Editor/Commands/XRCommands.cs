@@ -147,12 +147,14 @@ namespace UnityMcpPro
             var controllerGo = new GameObject($"{hand} Controller");
             Undo.RegisterCreatedObjectUndo(controllerGo, $"Create {hand} Controller");
             controllerGo.transform.SetParent(parent, false);
-            SetUpController(controllerGo, hand, "XRDirectInteractor", warnings);
+            SetUpController(controllerGo, hand, FindXRType("XRDirectInteractor")
+                ?? throw new InvalidOperationException("XRDirectInteractor not found in this version of XR Interaction Toolkit"), warnings);
         }
 
         /// <summary>Tracking, the grab and trigger buttons, and the interactor. Keeps components that are there.</summary>
-        private static void SetUpController(GameObject go, string hand, string interactorName, List<string> warnings)
+        private static void SetUpController(GameObject go, string hand, Type interactorType, List<string> warnings)
         {
+            string interactorName = interactorType.Name;
             var controllerType = FindXRType("ActionBasedController") ?? FindXRType("XRController");
             if (controllerType != null && go.GetComponent(controllerType) == null)
             {
@@ -167,8 +169,6 @@ namespace UnityMcpPro
 
             AddTracking(go, hand, warnings);
 
-            var interactorType = FindXRType(interactorName)
-                ?? throw new InvalidOperationException($"{interactorName} not found in this version of XR Interaction Toolkit");
             if (go.GetComponent(interactorType) == null && Undo.AddComponent(go, interactorType) == null)
                 throw new InvalidOperationException($"Unity refused to add {interactorName} to '{go.name}' (see the console)");
 
@@ -394,13 +394,13 @@ namespace UnityMcpPro
                 }
             }
 
-            // Without controller_type a controller keeps the interactor it has.
-            if (controllerType == null)
-                controllerType = controllerTransform == null ? "Direct" : new[] { "Direct", "Ray", "Poke" }.FirstOrDefault(kind =>
-                    controllerTransform.GetComponents<Component>().Any(c => c != null && c.GetType().Name == $"XR{kind}Interactor")) ?? "Direct";
-            string interactorTypeName = $"XR{controllerType}Interactor";
+            // Without controller_type a controller keeps the interactor it has, also one of the project's own.
+            var interactorBase = FindXRType("XRBaseInteractor");
+            var current = controllerTransform == null || interactorBase == null ? null : controllerTransform.GetComponent(interactorBase);
+            string interactorTypeName = controllerType == null && current != null ? current.GetType().Name : $"XR{controllerType ?? "Direct"}Interactor";
             var warnings = new List<string>();
-            if (FindXRType(interactorTypeName) == null)
+            var wantedType = controllerType == null && current != null ? current.GetType() : FindXRType(interactorTypeName);
+            if (wantedType == null)
                 throw new InvalidOperationException($"{interactorTypeName} not found in this version of XR Interaction Toolkit; nothing was changed");
 
             GameObject controllerGo;
@@ -417,15 +417,13 @@ namespace UnityMcpPro
             }
 
             // An object can have only one interactor, so the new kind takes the place of the old one.
-            foreach (var other in controllerGo.GetComponents<Component>().Where(c => c != null).ToList())
+            if (current != null && !wantedType.IsInstanceOfType(current))
             {
-                string otherName = other.GetType().Name;
-                if (otherName == interactorTypeName ||
-                    (otherName != "XRDirectInteractor" && otherName != "XRRayInteractor" && otherName != "XRPokeInteractor")) continue;
-                Undo.DestroyObjectImmediate(other);
-                warnings.Add($"{interactorTypeName} took the place of {otherName}, whose settings are gone (undo brings them back).");
+                string replaced = current.GetType().Name;
+                Undo.DestroyObjectImmediate(current);
+                warnings.Add($"{interactorTypeName} took the place of {replaced}, whose settings are gone (undo brings them back).");
             }
-            SetUpController(controllerGo, hand, interactorTypeName, warnings);
+            SetUpController(controllerGo, hand, wantedType, warnings);
 
             if (model != null)
             {
@@ -441,7 +439,7 @@ namespace UnityMcpPro
                 { "success", true },
                 { "controller", controllerGo.name },
                 { "hand", hand },
-                { "controller_type", controllerType },
+                { "controller_type", controllerType ?? new[] { "Direct", "Ray", "Poke" }.FirstOrDefault(kind => FindXRType($"XR{kind}Interactor")?.IsAssignableFrom(wantedType) == true) },
                 { "interactor", interactorTypeName },
                 { "path", GetGameObjectPath(controllerGo) },
                 { "warnings", warnings }

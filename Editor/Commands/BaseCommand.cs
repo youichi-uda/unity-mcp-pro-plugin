@@ -146,10 +146,14 @@ namespace UnityMcpPro
         /// <summary>Namespaces that scripts, the generated ones too, have a using for. A type outside any namespace hides theirs.</summary>
         private static readonly string[] ImportedNamespaces =
         {
-            "UnityEngine", "UnityEngine.AI", "UnityEngine.Events", "UnityEngine.UI", "UnityEngine.SceneManagement", "UnityEditor", "TMPro",
+            "UnityEngine", "UnityEngine.AI", "UnityEngine.Events", "UnityEngine.UI", "UnityEngine.SceneManagement", "UnityEngine.InputSystem",
+            "UnityEditor", "TMPro",
             "System", "System.Collections", "System.Collections.Generic", "System.Linq", "Unity.Burst", "Unity.Collections",
             "Unity.Entities", "Unity.Mathematics", "Unity.Transforms", "Unity.Netcode"
         };
+
+        protected static bool Declares(string code, string typeName)
+            => System.Text.RegularExpressions.Regex.IsMatch(code, $@"\b(class|struct|interface|enum)\s+{typeName}\b");
 
         /// <summary>
         /// Call before writing a script. A second type with the same name in the project stops
@@ -166,9 +170,6 @@ namespace UnityMcpPro
             string twice = names.GroupBy(n => n).FirstOrDefault(g => g.Count() > 1)?.Key;
             if (twice != null)
                 throw new ArgumentException($"The script would declare '{twice}' twice; nothing was written. Use another file name or state name.");
-
-            bool Declares(string code, string name)
-                => System.Text.RegularExpressions.Regex.IsMatch(code, $@"\b(class|struct|interface|enum)\s+{name}\b");
 
             foreach (string name in names)
             {

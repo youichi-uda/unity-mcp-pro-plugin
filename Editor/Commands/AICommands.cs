@@ -55,7 +55,19 @@ namespace UnityMcpPro
         }
 
         private static bool HasType(string name)
-            => AssemblyCompat.GetAssemblies().Any(a => a.GetType(name) != null);
+            => FindGlobalType(name) != null;
+
+        private static Type FindGlobalType(string name)
+            => AssemblyCompat.GetAssemblies().Select(a => a.GetType(name)).FirstOrDefault(type => type != null);
+
+        /// <summary>Call before changing the scene: the project's own class of this name is kept, so it has to be one that can be attached.</summary>
+        private static void RequireSharedComponent(string className)
+        {
+            var type = FindGlobalType(className);
+            if (type != null && (!typeof(MonoBehaviour).IsAssignableFrom(type) || type.IsAbstract))
+                throw new InvalidOperationException($"The project has its own {className} class, which is not a component that can be attached; " +
+                    "nothing was changed. Rename that class first.");
+        }
 
         #region create_state_machine
 
@@ -300,6 +312,7 @@ namespace UnityMcpPro
 
             if (waypointStrs == null || waypointStrs.Length == 0)
                 throw new ArgumentException("At least one waypoint position is required");
+            RequireSharedComponent("WaypointPath");
 
             // Create parent GameObject
             var parentGo = new GameObject(name);
@@ -512,8 +525,9 @@ namespace UnityMcpPro
                 "To reuse the script on another object, use attach_script and update_component.");
 
             // The agent script uses these members; without them nothing would compile.
-            var waypointType = AssemblyCompat.GetAssemblies().Select(a => a.GetType("WaypointPath")).FirstOrDefault(type => type != null);
-            if (waypointType != null && (!typeof(Component).IsAssignableFrom(waypointType) || waypointType.GetProperty("Count")?.PropertyType != typeof(int) ||
+            RequireSharedComponent("WaypointPath");
+            var waypointType = FindGlobalType("WaypointPath");
+            if (waypointType != null && (waypointType.GetProperty("Count")?.PropertyType != typeof(int) ||
                     waypointType.GetMethod("GetNextWaypoint", Type.EmptyTypes)?.ReturnType != typeof(Vector3) ||
                     waypointType.GetMethod("GetCurrentWaypoint", Type.EmptyTypes)?.ReturnType != typeof(Vector3)))
                 throw new InvalidOperationException("The project has its own WaypointPath class, which the generated agent can't use " +
@@ -523,7 +537,7 @@ namespace UnityMcpPro
             if (waypointType == null && File.Exists(waypointFile))
             {
                 string code = File.ReadAllText(waypointFile);
-                if (System.Text.RegularExpressions.Regex.IsMatch(code, @"\bnamespace\s") || !code.Contains("class WaypointPath") ||
+                if (System.Text.RegularExpressions.Regex.IsMatch(code, @"\bnamespace\s") || !Declares(code, "WaypointPath") ||
                     !code.Contains("int Count") || !code.Contains("Vector3 GetNextWaypoint()") || !code.Contains("Vector3 GetCurrentWaypoint()"))
                     throw new InvalidOperationException("Assets/Scripts/AI/WaypointPath.cs is not the WaypointPath class that the generated agent uses; " +
                         "nothing was changed. Move or rename that file first.");
@@ -850,6 +864,7 @@ namespace UnityMcpPro
             if ((waypointObjects == null || waypointObjects.Length == 0) &&
                 (waypointPositions == null || waypointPositions.Length == 0))
                 throw new ArgumentException("Provide either 'waypoint_objects' or 'waypoint_positions'");
+            RequireSharedComponent("PatrolBehavior");
 
             var go = FindGameObject(targetPath);
             var waypointObjectsInScene = (waypointObjects ?? new string[0]).Select(FindGameObject).ToList();

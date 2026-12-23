@@ -222,9 +222,9 @@ namespace UnityMcpPro
                 // Reading `profile` makes the copy when the game has not made one: a change to the
                 // asset would stay after Play Mode and show in every volume that uses it.
                 if (copy == null) copy = (ScriptableObject)Member.Get(volume, "profile");
-                if (AssetDatabase.Contains(copy))
+                if (AssetDatabase.Contains(copy) || GetEffects(copy).Cast<UnityEngine.Object>().Any(o => o != null && AssetDatabase.Contains(o)))
                 {
-                    // The game put an asset there itself. Copy it the way Volume.profile does.
+                    // The game put an asset, or a copy that shares the asset's effects, there itself. Copy it the way Volume.profile does.
                     var own = ScriptableObject.CreateInstance(copy.GetType());
                     foreach (var effect in GetEffects(copy).Cast<UnityEngine.Object>())
                         if (effect != null) GetEffects(own).Add(UnityEngine.Object.Instantiate(effect));

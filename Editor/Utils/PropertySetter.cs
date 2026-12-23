@@ -353,6 +353,8 @@ namespace UnityMcpPro
         /// <summary>[1,2,3] and {x:1,y:2,z:3} become the "1,2,3" that TypeParser reads.</summary>
         public static string NumberText(object value, params string[] keys)
         {
+            if ((value is List<object> l && l.Contains(null)) || (value is Dictionary<string, object> d && d.ContainsValue(null)))
+                throw new ArgumentException("A number is missing (null)");
             if (value is List<object> list)
                 return string.Join(",", list.Select(v => Convert.ToString(v, CultureInfo.InvariantCulture)));
             if (value is Dictionary<string, object> dict)
@@ -391,7 +393,8 @@ namespace UnityMcpPro
                 return false;
             }
 
-            if (text.StartsWith("Assets/") || text.StartsWith("Packages/"))
+            // "Assets/B/Level.unity:/Player" is an object in a loaded scene.
+            if ((text.StartsWith("Assets/") || text.StartsWith("Packages/")) && !text.Contains(".unity:/"))
                 return AssetReference(text, typeName, Fits);
 
             var go = SceneLookup.Find(text);
