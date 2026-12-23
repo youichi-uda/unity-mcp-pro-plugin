@@ -151,107 +151,78 @@ namespace UnityMcpPro
             if (collection == null)
                 throw new ArgumentException($"String Table Collection '{tableName}' not found");
 
-            // Get SharedTableData to add the key
-            var sharedDataProp = _stringTableCollectionType.GetProperty("SharedData",
-                BindingFlags.Public | BindingFlags.Instance);
-            var sharedData = sharedDataProp?.GetValue(collection);
+            var sharedData = _stringTableCollectionType.GetProperty("SharedData",
+                BindingFlags.Public | BindingFlags.Instance)?.GetValue(collection) as UnityEngine.Object;
+            var containsKey = _sharedTableDataType.GetMethod("Contains", new[] { typeof(string) });
+            var addKey = _sharedTableDataType.GetMethod("AddKey", new[] { typeof(string) });
+            if (sharedData == null || containsKey == null || addKey == null)
+                throw new InvalidOperationException("This version of the Localization package is not supported: its shared table data was not found");
 
-            if (sharedData != null)
-            {
-                // Add entry to shared data
-                var addEntryMethod = _sharedTableDataType.GetMethod("AddKey",
-                    BindingFlags.Public | BindingFlags.Instance,
-                    null, new Type[] { typeof(string) }, null);
+            var tables = GetStringTables(collection);
+            // "en" is not "en-GB": each value goes to the table of exactly that locale.
+            var matches = values
+                .Select(v => new { v.Key, Text = v.Value?.ToString(), Table = tables.FirstOrDefault(t => t.Key.Equals(v.Key, StringComparison.OrdinalIgnoreCase)).Value })
+                .ToList();
+            var skipped = matches.Where(m => m.Table == null || m.Text == null).Select(m => m.Key).ToList();
+            var found = matches.Where(m => m.Table != null && m.Text != null).ToList();
+            string available = string.Join(", ", tables.Select(t => t.Key));
+            if (found.Count == 0)
+                throw new ArgumentException($"'{tableName}' has no table for: {string.Join(", ", skipped)}; nothing was changed. It has: {available}");
 
-                if (addEntryMethod == null)
-                {
-                    addEntryMethod = _sharedTableDataType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                        .FirstOrDefault(m => m.Name == "AddKey" && m.GetParameters().Length == 1);
-                }
-
-                addEntryMethod?.Invoke(sharedData, new object[] { key });
-            }
-
-            // Set locale-specific values
-            var getTableMethod = _stringTableCollectionType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                .FirstOrDefault(m => m.Name == "GetTable" || m.Name == "GetStringTable");
-
-            // Alternative: iterate StringTables property
-            var stringTablesProp = _stringTableCollectionType.GetProperty("StringTables",
-                BindingFlags.Public | BindingFlags.Instance);
-            if (stringTablesProp == null)
-            {
-                stringTablesProp = _stringTableCollectionType.GetProperty("Tables",
-                    BindingFlags.Public | BindingFlags.Instance);
-            }
+            // AddKey on a key that exists would add a second one under another name.
+            bool isNewKey = !(bool)containsKey.Invoke(sharedData, new object[] { key });
+            if (isNewKey) addKey.Invoke(sharedData, new object[] { key });
 
             var updatedLocales = new List<string>();
-
-            if (stringTablesProp != null)
+            foreach (var match in found)
             {
-                var tables = stringTablesProp.GetValue(collection) as System.Collections.IEnumerable;
-                if (tables != null)
-                {
-                    foreach (var table in tables)
-                    {
-                        if (table == null) continue;
-
-                        // Get locale identifier from table
-                        var localeIdProp = table.GetType().GetProperty("LocaleIdentifier",
-                            BindingFlags.Public | BindingFlags.Instance);
-                        var localeId = localeIdProp?.GetValue(table);
-                        string code = localeId?.ToString() ?? "";
-
-                        // Also check Code property
-                        if (_localeIdentifierType != null && localeId != null)
-                        {
-                            var codeProp = _localeIdentifierType.GetProperty("Code",
-                                BindingFlags.Public | BindingFlags.Instance);
-                            if (codeProp != null)
-                                code = codeProp.GetValue(localeId)?.ToString() ?? code;
-                        }
-
-                        // Find matching value
-                        string matchingValue = null;
-                        foreach (var kvp in values)
-                        {
-                            if (code.StartsWith(kvp.Key, StringComparison.OrdinalIgnoreCase) ||
-                                kvp.Key.Equals(code, StringComparison.OrdinalIgnoreCase))
-                            {
-                                matchingValue = kvp.Value?.ToString();
-                                break;
-                            }
-                        }
-
-                        if (matchingValue != null)
-                        {
-                            // AddEntry or set value
-                            var addEntryMethod = table.GetType().GetMethod("AddEntry",
-                                BindingFlags.Public | BindingFlags.Instance,
-                                null, new Type[] { typeof(string), typeof(string) }, null);
-
-                            if (addEntryMethod != null)
-                            {
-                                addEntryMethod.Invoke(table, new object[] { key, matchingValue });
-                                updatedLocales.Add(code);
-                            }
-
-                            EditorUtility.SetDirty(table as UnityEngine.Object);
-                        }
-                    }
-                }
+                var addEntry = match.Table.GetType().GetMethod("AddEntry", new[] { typeof(string), typeof(string) });
+                if (addEntry == null)
+                    throw new MissingMethodException(match.Table.GetType().Name, "AddEntry");
+                addEntry.Invoke(match.Table, new object[] { key, match.Text });
+                EditorUtility.SetDirty(match.Table);
+                updatedLocales.Add(match.Key);
             }
 
+            // The key itself lives in a separate asset.
+            EditorUtility.SetDirty(sharedData);
             AssetDatabase.SaveAssets();
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "tableName", tableName },
                 { "key", key },
+                { "keyAdded", isNewKey },
                 { "updatedLocales", updatedLocales },
-                { "message", $"Entry '{key}' added/updated in '{tableName}' for locales: {string.Join(", ", updatedLocales)}" }
+                { "message", $"Entry '{key}' {(isNewKey ? "added" : "updated")} in '{tableName}' for locales: {string.Join(", ", updatedLocales)}" }
             };
+            if (skipped.Count > 0)
+            {
+                result["skippedLocales"] = skipped;
+                result["warning"] = $"Not written: {string.Join(", ", skipped)}. '{tableName}' has tables for: {available}.";
+            }
+            return result;
+        }
+
+        /// <summary>Locale code and table of every table in the collection.</summary>
+        private static List<KeyValuePair<string, UnityEngine.Object>> GetStringTables(object collection)
+        {
+            var type = collection.GetType();
+            var tables = (type.GetProperty("StringTables", BindingFlags.Public | BindingFlags.Instance)
+                ?? type.GetProperty("Tables", BindingFlags.Public | BindingFlags.Instance))?.GetValue(collection) as System.Collections.IEnumerable;
+            var codeProp = _localeIdentifierType?.GetProperty("Code", BindingFlags.Public | BindingFlags.Instance);
+            if (tables == null || codeProp == null)
+                throw new InvalidOperationException("This version of the Localization package is not supported: its string tables were not found");
+
+            var found = new List<KeyValuePair<string, UnityEngine.Object>>();
+            foreach (var item in tables)
+            {
+                if (!(item is UnityEngine.Object table) || table == null) continue;
+                var id = table.GetType().GetProperty("LocaleIdentifier", BindingFlags.Public | BindingFlags.Instance)?.GetValue(table);
+                found.Add(new KeyValuePair<string, UnityEngine.Object>(id == null ? "" : codeProp.GetValue(id)?.ToString() ?? "", table));
+            }
+            return found;
         }
 
         private static object GetLocaleEntries(Dictionary<string, object> p)
@@ -325,7 +296,7 @@ namespace UnityMcpPro
 
                         // Filter by locale if specified
                         if (!string.IsNullOrEmpty(filterLocale) &&
-                            !code.StartsWith(filterLocale, StringComparison.OrdinalIgnoreCase))
+                            !code.Equals(filterLocale, StringComparison.OrdinalIgnoreCase))
                             continue;
 
                         var entriesDict = new Dictionary<string, object>();
