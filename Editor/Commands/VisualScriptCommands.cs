@@ -149,6 +149,8 @@ namespace UnityMcpPro
 
             if (!path.EndsWith(".asset"))
                 path += ".asset";
+            RefuseOverwrite(p, path);
+            var go = string.IsNullOrEmpty(target) ? null : FindGameObject(target);
 
             // Ensure directory exists
             string dir = System.IO.Path.GetDirectoryName(path);
@@ -182,9 +184,8 @@ namespace UnityMcpPro
             string machineTarget = null;
 
             // Attach to GameObject if specified
-            if (!string.IsNullOrEmpty(target))
+            if (go != null)
             {
-                var go = FindGameObject(target);
                 Type machineType;
                 if (isState)
                 {

@@ -259,6 +259,7 @@ namespace UnityMcpPro
 
             if (!path.EndsWith(".spriteatlas"))
                 path += ".spriteatlas";
+            RefuseOverwrite(p, path);
 
             // Create the SpriteAtlas asset
             var atlas = new SpriteAtlas();

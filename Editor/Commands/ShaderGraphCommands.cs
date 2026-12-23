@@ -318,6 +318,7 @@ namespace UnityMcpPro
                 path = "Assets/" + path.TrimStart('/');
             if (!path.EndsWith(".shadergraph"))
                 path += ".shadergraph";
+            RefuseOverwrite(p, path);
             Directory.CreateDirectory(Path.GetDirectoryName(FullPath(path)));
 
             var target = CreateTarget(type, out var surface);

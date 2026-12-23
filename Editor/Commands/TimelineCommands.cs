@@ -31,6 +31,8 @@ namespace UnityMcpPro
 
             if (!path.EndsWith(".playable"))
                 path += ".playable";
+            RefuseOverwrite(p, path);
+            var go = string.IsNullOrEmpty(target) ? null : FindGameObject(target);
 
             var dir = System.IO.Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir))
@@ -41,9 +43,8 @@ namespace UnityMcpPro
             AssetDatabase.SaveAssets();
 
             string directorTarget = null;
-            if (!string.IsNullOrEmpty(target))
+            if (go != null)
             {
-                var go = FindGameObject(target);
                 var director = go.GetComponent<PlayableDirector>();
                 if (director == null)
                 {

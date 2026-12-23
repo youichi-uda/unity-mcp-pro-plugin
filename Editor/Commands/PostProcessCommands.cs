@@ -495,6 +495,7 @@ namespace UnityMcpPro
 
             if (string.IsNullOrEmpty(path))
                 throw new ArgumentException("path is required (e.g. 'Assets/Settings/MyProfile.asset')");
+            RefuseOverwrite(p, path);
 
             var profileType = GetVolumeProfileType();
             var profile = ScriptableObject.CreateInstance(profileType);

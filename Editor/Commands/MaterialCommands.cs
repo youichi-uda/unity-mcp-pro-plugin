@@ -29,6 +29,7 @@ namespace UnityMcpPro
 
             if (!path.EndsWith(".mat"))
                 path += ".mat";
+            RefuseOverwrite(p, path);
 
             // Default to the active render pipeline's lit shader. "Standard" is the Built-in
             // shader and renders magenta under URP/HDRP, so map it to the pipeline default too.

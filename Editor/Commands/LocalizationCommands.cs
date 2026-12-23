@@ -555,7 +555,7 @@ namespace UnityMcpPro
                     System.IO.Directory.CreateDirectory(dir);
 
                 string assetPath = $"Assets/Localization/Locales/{code}.asset";
-                AssetDatabase.CreateAsset(localeObj, assetPath);
+                localeObj = (ScriptableObject)KeepExistingAsset(localeObj, assetPath);
 
                 // Add to settings
                 var addLocaleMethod = _localizationEditorSettingsType.GetMethod("AddLocale",
@@ -576,7 +576,7 @@ namespace UnityMcpPro
                         System.IO.Directory.CreateDirectory(dir);
 
                     string assetPath = $"Assets/Localization/Locales/{code}.asset";
-                    AssetDatabase.CreateAsset(localeObj as UnityEngine.Object, assetPath);
+                    localeObj = KeepExistingAsset(localeObj as UnityEngine.Object, assetPath);
 
                     var addLocaleMethod = _localizationEditorSettingsType.GetMethod("AddLocale",
                         BindingFlags.Public | BindingFlags.Static);
@@ -585,6 +585,15 @@ namespace UnityMcpPro
             }
 
             AssetDatabase.SaveAssets();
+        }
+
+        // A locale that is on disk but missing from the settings is reused, not replaced.
+        private static UnityEngine.Object KeepExistingAsset(UnityEngine.Object created, string assetPath)
+        {
+            var existing = AssetDatabase.LoadAssetAtPath(assetPath, created.GetType());
+            if (existing != null) return existing;
+            AssetDatabase.CreateAsset(created, AssetDatabase.GenerateUniqueAssetPath(assetPath));
+            return created;
         }
 
         // Helper: find a StringTableCollection by name

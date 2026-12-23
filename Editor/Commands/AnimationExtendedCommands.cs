@@ -274,6 +274,7 @@ namespace UnityMcpPro
 
             if (!path.EndsWith(".mask"))
                 path += ".mask";
+            RefuseOverwrite(p, path);
 
             var dir = System.IO.Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir))

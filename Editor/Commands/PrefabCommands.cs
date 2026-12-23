@@ -32,6 +32,8 @@ namespace UnityMcpPro
                 savePath += ".prefab";
 
             var go = FindGameObject(goPath);
+            RefuseOverwrite(p, savePath, null,
+                "To push scene changes into the prefab this object came from, use apply_prefab_overrides.");
 
             // Ensure directory exists
             var dir = System.IO.Path.GetDirectoryName(savePath);

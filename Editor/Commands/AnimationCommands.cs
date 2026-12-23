@@ -31,6 +31,7 @@ namespace UnityMcpPro
 
             if (!path.EndsWith(".anim"))
                 path += ".anim";
+            RefuseOverwrite(p, path);
 
             var clip = new AnimationClip();
 
@@ -160,6 +161,7 @@ namespace UnityMcpPro
 
             if (!path.EndsWith(".controller"))
                 path += ".controller";
+            RefuseOverwrite(p, path);
 
             var dir = System.IO.Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir))

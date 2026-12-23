@@ -30,7 +30,9 @@ namespace UnityMcpPro
             terrainData.size = new Vector3(width, height, length);
 
             // Save terrain data as asset
-            string assetPath = $"Assets/{name}_Data.asset";
+            // The caller did not pick this path, so a second terrain gets its own file
+            // instead of replacing the data of the first.
+            string assetPath = AssetDatabase.GenerateUniqueAssetPath($"Assets/{name}_Data.asset");
             AssetDatabase.CreateAsset(terrainData, assetPath);
 
             var go = Terrain.CreateTerrainGameObject(terrainData);
@@ -173,7 +175,7 @@ namespace UnityMcpPro
             }
 
             // Save the terrain layer as an asset
-            string layerPath = $"Assets/TerrainLayer_{diffuse.name}.asset";
+            string layerPath = AssetDatabase.GenerateUniqueAssetPath($"Assets/TerrainLayer_{diffuse.name}.asset");
             AssetDatabase.CreateAsset(layer, layerPath);
 
             var data = terrain.terrainData;
