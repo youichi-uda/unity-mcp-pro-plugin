@@ -107,8 +107,9 @@ namespace UnityMcpPro
 
             var queriesList = p.ContainsKey("queries") ? p["queries"] as List<object> : null;
 
+            string queryLoops = GenerateQueryLoops(queriesList);
+
             // Collect all component types for using statements
-            var allComponents = new HashSet<string>();
             bool needsTransforms = false;
             if (queriesList != null)
             {
@@ -122,7 +123,6 @@ namespace UnityMcpPro
                         foreach (var c in components)
                         {
                             string compName = c.ToString();
-                            allComponents.Add(compName);
                             if (compName == "LocalTransform" || compName == "LocalToWorld" || compName == "Translation" || compName == "Rotation")
                                 needsTransforms = true;
                         }
@@ -149,14 +149,6 @@ namespace UnityMcpPro
                 sb.AppendLine("    [BurstCompile]");
                 sb.AppendLine("    public void OnCreate(ref SystemState state)");
                 sb.AppendLine("    {");
-
-                // Add required components
-                if (allComponents.Count > 0)
-                {
-                    var compList = string.Join(", ", allComponents.Select(c => $"ComponentType.ReadWrite<{c}>()"));
-                    sb.AppendLine($"        state.RequireForUpdate(state.GetEntityQuery({compList}));");
-                }
-
                 sb.AppendLine("    }");
                 sb.AppendLine();
                 sb.AppendLine("    [BurstCompile]");
@@ -167,31 +159,7 @@ namespace UnityMcpPro
 
                 if (queriesList != null && queriesList.Count > 0)
                 {
-                    var query = queriesList[0] as Dictionary<string, object>;
-                    if (query != null)
-                    {
-                        var components = query.ContainsKey("components") ? query["components"] as List<object> : null;
-                        string access = query.ContainsKey("access") ? query["access"].ToString() : "ReadWrite";
-
-                        if (components != null && components.Count > 0)
-                        {
-                            // Generate foreach with RefRW/RefRO
-                            var foreachParams = new List<string>();
-                            foreach (var c in components)
-                            {
-                                string compName = c.ToString();
-                                string refType = access == "ReadOnly" ? "RefRO" : "RefRW";
-                                string paramName = char.ToLower(compName[0]) + compName.Substring(1);
-                                foreachParams.Add($"{refType}<{compName}> {paramName}");
-                            }
-
-                            sb.AppendLine($"        foreach (var ({string.Join(", ", foreachParams.Select(fp => fp.Split(' ').Last()))}) in");
-                            sb.AppendLine($"            SystemAPI.Query<{string.Join(", ", foreachParams.Select(fp => fp.Substring(0, fp.LastIndexOf(' '))))}>())");
-                            sb.AppendLine("        {");
-                            sb.AppendLine("            // TODO: Implement system logic");
-                            sb.AppendLine("        }");
-                        }
-                    }
+                    sb.Append(queryLoops);
                 }
                 else
                 {
@@ -222,32 +190,7 @@ namespace UnityMcpPro
 
                 if (queriesList != null && queriesList.Count > 0)
                 {
-                    sb.AppendLine("        Entities.ForEach((");
-
-                    var query = queriesList[0] as Dictionary<string, object>;
-                    if (query != null)
-                    {
-                        var components = query.ContainsKey("components") ? query["components"] as List<object> : null;
-                        string access = query.ContainsKey("access") ? query["access"].ToString() : "ReadWrite";
-
-                        if (components != null)
-                        {
-                            var paramList = new List<string>();
-                            foreach (var c in components)
-                            {
-                                string compName = c.ToString();
-                                string paramName = char.ToLower(compName[0]) + compName.Substring(1);
-                                string refKeyword = access == "ReadOnly" ? "in" : "ref";
-                                paramList.Add($"            {refKeyword} {compName} {paramName}");
-                            }
-                            sb.AppendLine(string.Join(",\n", paramList));
-                        }
-                    }
-
-                    sb.AppendLine("        ) =>");
-                    sb.AppendLine("        {");
-                    sb.AppendLine("            // TODO: Implement system logic");
-                    sb.AppendLine("        }).ScheduleParallel();");
+                    sb.Append(queryLoops);
                 }
                 else
                 {
@@ -439,6 +382,49 @@ namespace UnityMcpPro
                 { "system_count", systemTypes.Count },
                 { "systems", systemTypes }
             };
+        }
+
+        /// <summary>One foreach for each query, so a query doesn't wait for entities of another one.</summary>
+        private static string GenerateQueryLoops(List<object> queries)
+        {
+            var sb = new StringBuilder();
+            foreach (var item in queries ?? new List<object>())
+            {
+                var query = item as Dictionary<string, object>;
+                var components = (query != null && query.ContainsKey("components") ? query["components"] as List<object> : null)
+                    ?.Select(c => c?.ToString().Trim() ?? "").ToList();
+                if (components == null || components.Count == 0)
+                    throw new ArgumentException("Each query needs 'components'; nothing was written");
+                if (components.Count > 7)
+                    throw new ArgumentException("SystemAPI.Query takes at most 7 components; nothing was written");
+                string bad = components.FirstOrDefault(c => !c.Split('.').All(IsIdentifier));
+                if (bad != null)
+                    throw new ArgumentException($"'{bad}' is not a component type name; nothing was written");
+                if (components.Distinct().Count() != components.Count)
+                    throw new ArgumentException("A query names the same component twice; nothing was written");
+
+                string refType = GetStringParam(query, "access", "ReadWrite") == "ReadOnly" ? "RefRO" : "RefRW";
+                var variables = new List<string>();
+                foreach (string component in components)
+                {
+                    string shortName = component.Substring(component.LastIndexOf('.') + 1);
+                    string variable = char.ToLowerInvariant(shortName[0]) + shortName.Substring(1);
+                    // "state" and "deltaTime" are already names in OnUpdate.
+                    if (!IsIdentifier(variable) || variable == "state" || variable == "deltaTime") variable += "Data";
+                    string unique = variable;
+                    for (int n = 2; variables.Contains(unique); n++) unique = variable + n;
+                    variables.Add(unique);
+                }
+
+                string names = variables.Count == 1 ? variables[0] : $"({string.Join(", ", variables)})";
+                if (sb.Length > 0) sb.AppendLine();
+                sb.AppendLine($"        foreach (var {names} in");
+                sb.AppendLine($"            SystemAPI.Query<{string.Join(", ", components.Select(c => $"{refType}<{c}>"))}>())");
+                sb.AppendLine("        {");
+                sb.AppendLine("            // TODO: Implement system logic");
+                sb.AppendLine("        }");
+            }
+            return sb.ToString();
         }
 
         private static bool IsMathType(string type)
