@@ -24,19 +24,34 @@ namespace UnityMcpPro
         {
             if (_listenerRegistered) return;
             _listenerRegistered = true;
+#if UNITY_2022_2_OR_NEWER
             Undo.undoRedoEvent += OnUndoRedoPerformed;
+#else
+            Undo.undoRedoPerformed += OnUndoRedoPerformed;
+#endif
             Undo.postprocessModifications += OnPostprocessModifications;
         }
 
+        // Undo.undoRedoEvent and UndoRedoInfo only exist from 2022.2. The older callback
+        // carries neither the name nor the direction.
+#if UNITY_2022_2_OR_NEWER
         private static void OnUndoRedoPerformed(in UndoRedoInfo info)
         {
-            string entry = info.undoName;
-            if (!string.IsNullOrEmpty(entry))
-            {
-                _undoHistory.Add($"[{(info.isRedo ? "Redo" : "Undo")}] {entry}");
-                if (_undoHistory.Count > MaxHistorySize)
-                    _undoHistory.RemoveAt(0);
-            }
+            AddHistory(info.isRedo ? "Redo" : "Undo", info.undoName);
+        }
+#else
+        private static void OnUndoRedoPerformed()
+        {
+            AddHistory("Undo/Redo", Undo.GetCurrentGroupName());
+        }
+#endif
+
+        private static void AddHistory(string kind, string name)
+        {
+            if (string.IsNullOrEmpty(name)) return;
+            _undoHistory.Add($"[{kind}] {name}");
+            if (_undoHistory.Count > MaxHistorySize)
+                _undoHistory.RemoveAt(0);
         }
 
         private static UndoPropertyModification[] OnPostprocessModifications(UndoPropertyModification[] modifications)

@@ -7,6 +7,18 @@ namespace UnityMcpPro
 {
     public class EnvironmentCommands : BaseCommand
     {
+        // Named masterTextureLimit before 2022.2.
+        private static int TextureMipmapLimit
+        {
+#if UNITY_2022_2_OR_NEWER
+            get => QualitySettings.globalTextureMipmapLimit;
+            set => QualitySettings.globalTextureMipmapLimit = value;
+#else
+            get => QualitySettings.masterTextureLimit;
+            set => QualitySettings.masterTextureLimit = value;
+#endif
+        }
+
         public static void Register(CommandRouter router)
         {
             router.Register("apply_lighting_preset", ApplyLightingPreset);
@@ -486,10 +498,10 @@ namespace UnityMcpPro
                 string tq = GetStringParam(p, "texture_quality");
                 switch (tq.ToLower())
                 {
-                    case "full": QualitySettings.globalTextureMipmapLimit = 0; break;
-                    case "half": QualitySettings.globalTextureMipmapLimit = 1; break;
-                    case "quarter": QualitySettings.globalTextureMipmapLimit = 2; break;
-                    case "eighth": QualitySettings.globalTextureMipmapLimit = 3; break;
+                    case "full": TextureMipmapLimit = 0; break;
+                    case "half": TextureMipmapLimit = 1; break;
+                    case "quarter": TextureMipmapLimit = 2; break;
+                    case "eighth": TextureMipmapLimit = 3; break;
                     default:
                         throw new ArgumentException($"Unknown texture quality: {tq}. Available: Full, Half, Quarter, Eighth");
                 }
@@ -507,7 +519,7 @@ namespace UnityMcpPro
                 { "shadowCascades", QualitySettings.shadowCascades },
                 { "antiAliasing", QualitySettings.antiAliasing },
                 { "pixelLightCount", QualitySettings.pixelLightCount },
-                { "textureMipmapLimit", QualitySettings.globalTextureMipmapLimit }
+                { "textureMipmapLimit", TextureMipmapLimit }
             };
         }
 
@@ -574,7 +586,7 @@ namespace UnityMcpPro
                 { "shadowCascades", QualitySettings.shadowCascades },
                 { "antiAliasing", QualitySettings.antiAliasing },
                 { "pixelLightCount", QualitySettings.pixelLightCount },
-                { "textureMipmapLimit", QualitySettings.globalTextureMipmapLimit }
+                { "textureMipmapLimit", TextureMipmapLimit }
             };
 #pragma warning restore CS0618
 
