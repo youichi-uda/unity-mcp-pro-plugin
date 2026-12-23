@@ -209,12 +209,8 @@ namespace UnityMcpPro
 
                 try
                 {
-                    var go = GameObject.Find(w.TargetPath);
-                    if (go == null)
-                    {
-                        // Try recursive find
-                        try { go = FindGameObject(w.TargetPath); } catch { }
-                    }
+                    GameObject go = null;
+                    try { go = FindGameObject(w.TargetPath); } catch (ArgumentException) { }
                     if (go == null)
                     {
                         w.CurrentValue = "[GameObject not found]";
@@ -222,14 +218,7 @@ namespace UnityMcpPro
                     }
 
                     Component comp = null;
-                    foreach (var c in go.GetComponents<Component>())
-                    {
-                        if (c != null && c.GetType().Name.Equals(w.ComponentName, StringComparison.OrdinalIgnoreCase))
-                        {
-                            comp = c;
-                            break;
-                        }
-                    }
+                    try { comp = FindComponent(go, w.ComponentName); } catch (ArgumentException) { }
 
                     if (comp == null)
                     {

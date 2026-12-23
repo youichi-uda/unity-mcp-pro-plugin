@@ -66,7 +66,7 @@ namespace UnityMcpPro
                 throw new ArgumentException("Script path is required");
 
             string fullPath = path.StartsWith("Assets")
-                ? Path.Combine(Application.dataPath.Replace("/Assets", ""), path)
+                ? Path.Combine(ProjectRoot, path)
                 : path;
 
             if (!File.Exists(fullPath))
@@ -99,7 +99,7 @@ namespace UnityMcpPro
             if (!path.EndsWith(".cs"))
                 path += ".cs";
 
-            string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), path);
+            string fullPath = Path.Combine(ProjectRoot, path);
 
             // Generate template if no content provided
             if (string.IsNullOrEmpty(content))
@@ -130,7 +130,7 @@ namespace UnityMcpPro
                 throw new ArgumentException("Script path is required");
 
             string fullPath = path.StartsWith("Assets")
-                ? Path.Combine(Application.dataPath.Replace("/Assets", ""), path)
+                ? Path.Combine(ProjectRoot, path)
                 : path;
 
             if (!File.Exists(fullPath))

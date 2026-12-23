@@ -26,7 +26,7 @@ namespace UnityMcpPro
         /// </summary>
         private static string WriteSharedScript(Dictionary<string, object> p, string scriptPath, string content, string values)
         {
-            string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
+            string fullPath = Path.Combine(ProjectRoot, scriptPath);
             if (File.Exists(fullPath) && !GetBoolParam(p, "overwrite"))
             {
                 if (File.ReadAllText(fullPath) == content) return null;
@@ -83,7 +83,7 @@ namespace UnityMcpPro
             string content = RenameTypes(GenerateStateMachineScript(states, initialState), names);
             RefuseTakenTypeNames(names.Values, scriptPath);
             RefuseOverwrite(p, scriptPath, content);
-            string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
+            string fullPath = Path.Combine(ProjectRoot, scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))
@@ -511,7 +511,7 @@ namespace UnityMcpPro
             agent.speed = agentSpeed;
 
             // Write the AIAgent script
-            string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
+            string fullPath = Path.Combine(ProjectRoot, scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))
@@ -521,7 +521,7 @@ namespace UnityMcpPro
 
             // Ensure WaypointPath.cs exists (AIAgent depends on it)
             string waypointScriptPath = "Assets/Scripts/AI/WaypointPath.cs";
-            string waypointFullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), waypointScriptPath);
+            string waypointFullPath = Path.Combine(ProjectRoot, waypointScriptPath);
             if (!File.Exists(waypointFullPath) && !HasType("WaypointPath"))
             {
                 string waypointDir = Path.GetDirectoryName(waypointFullPath);

@@ -566,7 +566,7 @@ namespace UnityMcpPro
         private static UnityEngine.Object KeepExistingAsset(UnityEngine.Object created, string assetPath)
         {
             var existing = AssetDatabase.LoadAssetAtPath(assetPath, created.GetType());
-            if (existing != null) return existing;
+            if (existing != null && Equals(Member.Get(existing, "Identifier.Code"), Member.Get(created, "Identifier.Code"))) return existing;
             AssetDatabase.CreateAsset(created, AssetDatabase.GenerateUniqueAssetPath(assetPath));
             return created;
         }

@@ -46,7 +46,7 @@ namespace UnityMcpPro
             RefuseTakenTypeNames(names.Values, scriptPath);
             RefuseOverwrite(p, scriptPath, content,
                 "To reuse the script on another object, use attach_script and update_component.");
-            string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
+            string fullPath = Path.Combine(ProjectRoot, scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))
@@ -337,7 +337,7 @@ namespace UnityMcpPro
             RefuseOverwrite(p, scriptPath, content);
             RefuseOverwrite(p, itemDataPath, itemDataContent,
                 "The inventory script needs its own ItemData class next to it.");
-            string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
+            string fullPath = Path.Combine(ProjectRoot, scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))
@@ -346,7 +346,7 @@ namespace UnityMcpPro
             File.WriteAllText(fullPath, content);
 
             // Also generate the ItemData ScriptableObject
-            string itemDataFullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), itemDataPath);
+            string itemDataFullPath = Path.Combine(ProjectRoot, itemDataPath);
             File.WriteAllText(itemDataFullPath, itemDataContent);
 
             AssetDatabase.Refresh();
@@ -723,7 +723,7 @@ namespace UnityMcpPro
             RefuseTakenTypeNames(names.Values, scriptPath);
             RefuseOverwrite(p, scriptPath, content,
                 "To reuse the script on another object, use attach_script and update_component.");
-            string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
+            string fullPath = Path.Combine(ProjectRoot, scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))
@@ -1085,17 +1085,17 @@ namespace UnityMcpPro
                 "The dialogue script needs its own DialogueNode class next to it.");
 
             string dir = Path.GetDirectoryName(
-                Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath)
+                Path.Combine(ProjectRoot, scriptPath)
             );
             if (!Directory.Exists(dir))
                 Directory.CreateDirectory(dir);
 
             // Generate DialogueNode ScriptableObject
-            string nodeFullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), nodeScriptPath);
+            string nodeFullPath = Path.Combine(ProjectRoot, nodeScriptPath);
             File.WriteAllText(nodeFullPath, nodeContent);
 
             // Generate DialogueSystem MonoBehaviour
-            string systemFullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
+            string systemFullPath = Path.Combine(ProjectRoot, scriptPath);
             File.WriteAllText(systemFullPath, systemContent);
 
             AssetDatabase.Refresh();
@@ -1402,7 +1402,7 @@ namespace UnityMcpPro
             RefuseTakenTypeNames(names.Values, scriptPath);
             RefuseOverwrite(p, scriptPath, content,
                 "To reuse the script on another object, use attach_script and update_component.");
-            string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
+            string fullPath = Path.Combine(ProjectRoot, scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))

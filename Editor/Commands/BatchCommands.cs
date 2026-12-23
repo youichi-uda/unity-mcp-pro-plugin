@@ -229,15 +229,17 @@ namespace UnityMcpPro
             var props = GetDictParam(p, "properties");
             var targets = FindAllTargets(paths);
             var comps = new List<Component>();
+            var refused = new List<string>();
             Undo.SetCurrentGroupName("MCP: Batch Add Component");
 
             foreach (var go in targets)
             {
                 var comp = Undo.AddComponent(go, componentType);
-                if (comp == null)
-                    throw new InvalidOperationException($"Unity refused to add {componentType.Name} to {go.name} (see the console)");
-                comps.Add(comp);
+                if (comp == null) refused.Add(GetGameObjectPath(go));
+                else comps.Add(comp);
             }
+            if (comps.Count == 0)
+                throw new InvalidOperationException($"Unity refused to add {componentType.Name} to: {string.Join(", ", refused)} (see the console)");
 
             var result = new Dictionary<string, object>
             {
@@ -246,6 +248,12 @@ namespace UnityMcpPro
                 { "component", componentType.Name }
             };
             PropertySetter.SetAll(comps, props, result);
+            if (refused.Count > 0)
+            {
+                result["refused"] = refused;
+                result["warning"] = $"Unity refused to add {componentType.Name} to: {string.Join(", ", refused)} (see the console)." +
+                    (result.TryGetValue("warning", out var more) ? " " + more : "");
+            }
             return result;
         }
 
@@ -324,6 +332,13 @@ namespace UnityMcpPro
                 {
                     var row = BatchFailure(method, r.TryGetValue("message", out var msg) ? msg?.ToString()
                         : r.TryGetValue("error", out var err) ? err?.ToString() : "The command reported success: false");
+                    row["result"] = result;
+                    return row;
+                }
+
+                if (method == "batch_execute" && result is Dictionary<string, object> inner && inner["failed"] is int n && n > 0)
+                {
+                    var row = BatchFailure(method, $"{n} command(s) of the inner batch failed");
                     row["result"] = result;
                     return row;
                 }

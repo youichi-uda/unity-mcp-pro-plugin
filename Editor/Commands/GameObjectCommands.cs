@@ -164,6 +164,9 @@ namespace UnityMcpPro
                 throw new ArgumentException("component is required");
             if (string.IsNullOrEmpty(property))
                 throw new ArgumentException("property is required");
+            // Leaving it out must not empty a reference; null does that.
+            if (!p.ContainsKey("value"))
+                throw new ArgumentException("value is required (null empties a reference)");
 
             var go = FindGameObject(path);
             var comp = FindComponent(go, componentName);
@@ -293,17 +296,11 @@ namespace UnityMcpPro
             int siblingIndex = GetIntParam(p, "sibling_index", -1);
 
             var go = FindGameObject(path);
-            Undo.SetTransformParent(go.transform, null, $"MCP: Move {go.name}");
-
-            if (!string.IsNullOrEmpty(newParentPath))
-            {
-                var newParent = FindGameObject(newParentPath);
-                Undo.SetTransformParent(go.transform, newParent.transform, $"MCP: Move {go.name}");
-            }
-            else
-            {
-                go.transform.SetParent(null);
-            }
+            // Found before the move, because the move changes what Enemy[1] means.
+            var newParent = string.IsNullOrEmpty(newParentPath) ? null : FindGameObject(newParentPath).transform;
+            if (newParent != null && newParent.IsChildOf(go.transform))
+                throw new ArgumentException($"'{newParentPath}' is '{go.name}' itself or inside it; nothing was moved");
+            Undo.SetTransformParent(go.transform, newParent, $"MCP: Move {go.name}");
 
             if (siblingIndex >= 0)
                 go.transform.SetSiblingIndex(siblingIndex);

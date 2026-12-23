@@ -440,7 +440,7 @@ namespace UnityMcpPro
                 scriptPath = "Assets/" + scriptPath;
 
             RefuseOverwrite(p, scriptPath, content);
-            string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
+            string fullPath = Path.Combine(ProjectRoot, scriptPath);
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))
                 Directory.CreateDirectory(dir);

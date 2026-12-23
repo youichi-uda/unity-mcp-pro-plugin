@@ -32,7 +32,7 @@ namespace UnityMcpPro
                 { "render_pipeline", UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline != null
                     ? UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline.GetType().Name
                     : "Built-in" },
-                { "project_path", Application.dataPath.Replace("/Assets", "") },
+                { "project_path", ProjectRoot },
                 { "is_playing", EditorApplication.isPlaying }
             };
         }

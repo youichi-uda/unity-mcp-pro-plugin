@@ -156,7 +156,7 @@ namespace UnityMcpPro
             string dir = System.IO.Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir))
             {
-                string fullDir = System.IO.Path.Combine(Application.dataPath.Replace("/Assets", ""), dir);
+                string fullDir = System.IO.Path.Combine(ProjectRoot, dir);
                 if (!System.IO.Directory.Exists(fullDir))
                     System.IO.Directory.CreateDirectory(fullDir);
             }

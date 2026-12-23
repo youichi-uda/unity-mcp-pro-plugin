@@ -119,7 +119,7 @@ namespace UnityMcpPro
 
             var result = new Dictionary<string, object>
             {
-                { "success", true },
+                { "success", performed.Count > 0 },
                 { "operations_performed", performed.Count },
                 { redo ? "redone" : "undone", performed.ToArray() },
                 { "current_group", Undo.GetCurrentGroupName() ?? "" }

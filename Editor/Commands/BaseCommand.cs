@@ -95,6 +95,9 @@ namespace UnityMcpPro
         /// <summary>Throws when nothing matches, and when several objects do.</summary>
         protected static GameObject FindGameObject(string path) => SceneLookup.Find(path);
 
+        /// <summary>The folder that holds Assets. Not a Replace: the project can be inside another folder named Assets.</summary>
+        protected static string ProjectRoot => Application.dataPath.Substring(0, Application.dataPath.Length - "/Assets".Length);
+
         protected static void ThrowIfPlaying(string commandName)
         {
             if (EditorApplication.isPlaying)
@@ -296,7 +299,7 @@ namespace UnityMcpPro
         {
             switch (prop.propertyType)
             {
-                case SerializedPropertyType.Integer: return prop.intValue;
+                case SerializedPropertyType.Integer: return prop.longValue;
                 case SerializedPropertyType.Boolean: return prop.boolValue;
                 case SerializedPropertyType.Float: return prop.floatValue;
                 case SerializedPropertyType.String: return prop.stringValue;

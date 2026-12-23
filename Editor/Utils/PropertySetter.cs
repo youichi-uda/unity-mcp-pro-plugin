@@ -24,24 +24,36 @@ namespace UnityMcpPro
         /// </summary>
         public static void Set(Component comp, string name, object value)
         {
+            if (comp is Transform && (name == "parent" || name == "parentInternal"))
+                throw new ArgumentException("Use move_gameobject to change the parent, so that it can be undone");
             if (SetSerialized(comp, name, value)) return;
-
-            var property = comp.GetType().GetProperty(name, AnyInstance);
-            if (property != null && property.CanWrite)
+            if (SetMember(comp, name, value))
             {
-                property.SetValue(comp, ToType(value, property.PropertyType, name));
-                return;
-            }
-            var field = comp.GetType().GetField(name, AnyInstance);
-            if (field != null)
-            {
-                field.SetValue(comp, ToType(value, field.FieldType, name));
+                // Without this a prefab instance goes back to the prefab's value when the scene is opened again.
+                if (PrefabUtility.IsPartOfPrefabInstance(comp)) PrefabUtility.RecordPrefabInstancePropertyModifications(comp);
                 return;
             }
 
             if (name.Length > 0 && SetSerialized(comp, "m_" + char.ToUpperInvariant(name[0]) + name.Substring(1), value)) return;
 
             throw new ArgumentException($"Property '{name}' not found on {comp.GetType().Name}");
+        }
+
+        private static bool SetMember(Component comp, string name, object value)
+        {
+            var property = comp.GetType().GetProperty(name, AnyInstance);
+            if (property != null && property.CanWrite)
+            {
+                property.SetValue(comp, ToType(value, property.PropertyType, name));
+                return true;
+            }
+            var field = comp.GetType().GetField(name, AnyInstance);
+            if (field != null)
+            {
+                field.SetValue(comp, ToType(value, field.FieldType, name));
+                return true;
+            }
+            return false;
         }
 
         /// <summary>
@@ -53,7 +65,7 @@ namespace UnityMcpPro
             if (properties == null || properties.Count == 0) return;
             var failed = new Dictionary<string, object>();
             foreach (var comp in comps)
-                foreach (var kvp in properties)
+                foreach (var kvp in SetSerializedTogether(comp, properties, failed))
                 {
                     try { Set(comp, kvp.Key, kvp.Value); }
                     catch (Exception ex) { failed[kvp.Key] = (ex.InnerException ?? ex).Message; }
@@ -63,6 +75,41 @@ namespace UnityMcpPro
             if (failed.Count == 0) return;
             answer["properties_failed"] = failed;
             answer["warning"] = $"The component was added, but these properties were not set: {string.Join(", ", failed.Keys)}.";
+        }
+
+        /// <summary>
+        /// Applies the serialized properties at once: one by one, OnValidate would clamp a new min
+        /// to the old max. Returns the properties that are not serialized under the name given.
+        /// </summary>
+        private static List<KeyValuePair<string, object>> SetSerializedTogether(Component comp,
+            Dictionary<string, object> properties, Dictionary<string, object> failed)
+        {
+            var others = new List<KeyValuePair<string, object>>();
+            var staged = new List<KeyValuePair<string, object>>();
+            var so = new SerializedObject(comp);
+            foreach (var kvp in properties)
+            {
+                var prop = so.FindProperty(kvp.Key);
+                if (prop == null)
+                {
+                    others.Add(kvp);
+                    continue;
+                }
+                try
+                {
+                    Set(prop, kvp.Value);
+                    staged.Add(kvp);
+                }
+                catch (Exception ex)
+                {
+                    failed[kvp.Key] = (ex.InnerException ?? ex).Message;
+                    // It may be half in, a list for example: start again with the good ones.
+                    so = new SerializedObject(comp);
+                    foreach (var good in staged) Set(so.FindProperty(good.Key), good.Value);
+                }
+            }
+            so.ApplyModifiedProperties();
+            return others;
         }
 
         private static bool SetSerialized(Component comp, string name, object value)
@@ -134,7 +181,7 @@ namespace UnityMcpPro
                     prop.vector4Value = TypeParser.ParseVector4(NumberText(value, "x", "y", "z", "w"));
                     break;
                 case SerializedPropertyType.Quaternion:
-                    prop.quaternionValue = Quaternion.Euler(TypeParser.ParseVector3(NumberText(value, "x", "y", "z")));
+                    prop.quaternionValue = ToQuaternion(value);
                     break;
                 case SerializedPropertyType.Vector2Int:
                     prop.vector2IntValue = Vector2Int.RoundToInt(TypeParser.ParseVector2(NumberText(value, "x", "y")));
@@ -186,8 +233,12 @@ namespace UnityMcpPro
             }
 
             // Several names are flags.
+            var parts = text.Split(new[] { ',', '|' }, StringSplitOptions.RemoveEmptyEntries);
+            var type = parts.Length == 1 ? null : FieldType(prop);
+            if (parts.Length == 0 || (type != null && type.IsEnum && !type.IsDefined(typeof(FlagsAttribute), false)))
+                throw new ArgumentException($"'{prop.propertyPath}' needs one of: {ShortList(prop.enumNames)}");
             int total = 0;
-            foreach (var part in text.Split(new[] { ',', '|' }, StringSplitOptions.RemoveEmptyEntries))
+            foreach (var part in parts)
             {
                 int index = IndexOfName(prop.enumNames, prop.enumDisplayNames, part);
                 if (index < 0)
@@ -196,6 +247,25 @@ namespace UnityMcpPro
                 total |= prop.intValue;
             }
             prop.intValue = total;
+        }
+
+        /// <summary>The C# type of a script's field; null for a built-in component, which has none.</summary>
+        private static Type FieldType(SerializedProperty prop)
+        {
+            var type = prop.serializedObject.targetObject.GetType();
+            foreach (string part in prop.propertyPath.Replace(".Array.data[", "[").Split('.'))
+            {
+                string name = part.Split('[')[0];
+                FieldInfo field = null;
+                for (var t = type; t != null && field == null; t = t.BaseType)
+                    field = t.GetField(name, AnyInstance | BindingFlags.DeclaredOnly);
+                if (field == null) return null;
+                type = field.FieldType;
+                if (part == name) continue;
+                type = type.IsArray ? type.GetElementType() : type.IsGenericType ? type.GetGenericArguments()[0] : null;
+                if (type == null) return null;
+            }
+            return type;
         }
 
         /// <summary>Finds "LeftShift", "Left Shift" or "leftshift"; -1 when there is none.</summary>
@@ -229,12 +299,15 @@ namespace UnityMcpPro
             }
             if (type.IsEnum)
             {
-                if (Enum.TryParse(type, value.ToString(), true, out var parsed)) return parsed;
+                string enumText = value.ToString().Replace('|', ',');
+                if ((!enumText.Contains(",") || type.IsDefined(typeof(FlagsAttribute), false)) &&
+                    Enum.TryParse(type, enumText, true, out var parsed)) return parsed;
                 throw new ArgumentException($"'{value}' is not a value of '{name}'. Use one of: {ShortList(Enum.GetNames(type))}");
             }
 
+            if (type == typeof(Quaternion)) return ToQuaternion(value);
             if (type == typeof(Vector2)) value = NumberText(value, "x", "y");
-            else if (type == typeof(Vector3) || type == typeof(Quaternion)) value = NumberText(value, "x", "y", "z");
+            else if (type == typeof(Vector3)) value = NumberText(value, "x", "y", "z");
             else if (type == typeof(Vector4)) value = NumberText(value, "x", "y", "z", "w");
             else if (type == typeof(Color)) value = NumberText(value, "r", "g", "b", "a");
             try { return TypeParser.ConvertValue(value, type); }
@@ -245,8 +318,24 @@ namespace UnityMcpPro
 
         private static long ToInteger(object value)
         {
+            // A double can't hold every long.
+            if (value is long || value is int) return Convert.ToInt64(value);
+            if (value is string s && long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out long whole)) return whole;
             double d = Convert.ToDouble(value, CultureInfo.InvariantCulture);
             return (long)Math.Round(d);
+        }
+
+        /// <summary>Three numbers are Euler angles in degrees, four are x, y, z, w.</summary>
+        private static Quaternion ToQuaternion(object value)
+        {
+            bool hasW = value is Dictionary<string, object> dict && dict.ContainsKey("w");
+            string text = hasW ? NumberText(value, "x", "y", "z", "w") : NumberText(value, "x", "y", "z");
+            int count = text.Split(',').Length;
+            if (count == 3) return Quaternion.Euler(TypeParser.ParseVector3(text));
+            if (count != 4) throw new ArgumentException("A rotation needs 3 numbers (Euler angles) or 4 (x, y, z, w)");
+            var v = TypeParser.ParseVector4(text);
+            if (v.sqrMagnitude < 1e-6f) throw new ArgumentException("A rotation of 0, 0, 0, 0 is not valid; no rotation is 0, 0, 0, 1");
+            return new Quaternion(v.x, v.y, v.z, v.w).normalized;
         }
 
         private static int ToLayerMask(object value)

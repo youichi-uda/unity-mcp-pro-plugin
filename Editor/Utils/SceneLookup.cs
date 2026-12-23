@@ -85,10 +85,18 @@ namespace UnityMcpPro
 
         /// <summary>
         /// Everything `path` can mean, in this order: the active scene before the other loaded ones;
-        /// a path from the scene root before the same name or path deeper down.
+        /// a path from the scene root before the same name or path deeper down. "Level2:/Player"
+        /// looks only in the loaded scene Level2.
         /// </summary>
         public static List<GameObject> FindAll(string path)
         {
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var scene = SceneManager.GetSceneAt(i);
+                if (!string.IsNullOrEmpty(scene.name) && path.StartsWith(scene.name + ":/", StringComparison.Ordinal))
+                    return FindIn(scene, path.Substring(scene.name.Length + 1));
+            }
+
             var active = SceneManager.GetActiveScene();
             var found = FindIn(active, path);
             if (found.Count > 0) return found;
@@ -136,6 +144,14 @@ namespace UnityMcpPro
                 string path = "";
                 for (var t = go.transform; t != null; t = t.parent)
                     path = "/" + Label(t) + path;
+
+                // The same path in another scene would come first, so say which scene this one is in.
+                var scene = go.scene;
+                if (SceneManager.sceneCount > 1 && scene.IsValid() && !string.IsNullOrEmpty(scene.name) && scene != SceneManager.GetActiveScene())
+                {
+                    var found = FindAll(path);
+                    if (found.Count != 1 || found[0] != go) return scene.name + ":" + path;
+                }
                 return path;
             }
 

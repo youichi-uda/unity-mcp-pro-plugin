@@ -241,10 +241,10 @@ namespace UnityMcpPro
             {
                 { "success", true },
                 { "gameObject", go.name },
-                { "jointType", joint.GetType().Name },
-                { "connectedBody", joint.connectedBody != null ? joint.connectedBody.name : "none" }
+                { "jointType", joint.GetType().Name }
             };
             PropertySetter.SetAll(new[] { joint }, GetDictParam(p, "properties"), result);
+            result["connectedBody"] = joint.connectedBody != null ? joint.connectedBody.name : "none";
             return result;
         }
     }
