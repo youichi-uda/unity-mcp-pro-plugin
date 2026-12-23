@@ -286,8 +286,10 @@ namespace UnityMcpPro
             { "_Color", "_BaseColor" }, { "_MainTex", "_BaseMap" }, { "_MainTex", "_BaseColorMap" }, { "_Glossiness", "_Smoothness" }
         };
 
-        private static bool IsHidden(Shader shader, string property)
-            => (shader.GetPropertyFlags(shader.FindPropertyIndex(property)) & ShaderPropertyFlags.HideInInspector) != 0;
+        /// <summary>The shaders of URP and HDRP keep the old names hidden, and draw nothing with them.</summary>
+        private static bool IsUnusedOldName(Shader shader, string property)
+            => (shader.name.StartsWith("Universal Render Pipeline/") || shader.name.StartsWith("HDRP/")) &&
+                (shader.GetPropertyFlags(shader.FindPropertyIndex(property)) & ShaderPropertyFlags.HideInInspector) != 0;
 
         /// <summary>Sets one property and gives the names that were set. Throws when nothing would change.</summary>
         private static List<object> ApplyMaterialProperty(Material mat, string property, object value, string typeHint = null)
@@ -296,9 +298,8 @@ namespace UnityMcpPro
             if (mat.HasProperty(property)) names.Add(property);
             for (int i = 0; i < OtherNames.GetLength(0); i++)
             {
-                // URP keeps a hidden _Color that nothing draws with, so the real one is set as well.
-                // A shader that shows both uses them for two things.
-                if (OtherNames[i, 0] == property && mat.HasProperty(OtherNames[i, 1]) && (names.Count == 0 || names[0] as string != property || IsHidden(mat.shader, property)))
+                // Another shader that has both uses them for two things.
+                if (OtherNames[i, 0] == property && mat.HasProperty(OtherNames[i, 1]) && (names.Count == 0 || names[0] as string != property || IsUnusedOldName(mat.shader, property)))
                     names.Add(OtherNames[i, 1]);
                 else if (OtherNames[i, 1] == property && names.Count == 0 && mat.HasProperty(OtherNames[i, 0])) names.Add(OtherNames[i, 0]);
             }
@@ -334,7 +335,9 @@ namespace UnityMcpPro
                     if (type == ShaderPropertyType.Int)
                     {
                         // Not through a float, which can't hold every whole number.
-                        if (!int.TryParse(strVal, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int whole))
+                        int whole;
+                        if (value is bool flag) whole = flag ? 1 : 0;
+                        else if (!int.TryParse(strVal, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out whole))
                             throw new ArgumentException($"{name} needs a whole number, not '{strVal}'; it was not changed.");
                         mat.SetInteger(name, whole);
                         continue;

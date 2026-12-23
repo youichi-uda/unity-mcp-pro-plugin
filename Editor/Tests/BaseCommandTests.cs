@@ -185,6 +185,18 @@ namespace UnityMcpPro.Tests
             Assert.AreEqual(-1f, TestableBaseCommand.GetFloatParam(p, "missing", -1f), 0.001f);
         }
 
+        [Test]
+        public void Numbers_ThatCantBeRead_AreErrors()
+        {
+            var p = new Dictionary<string, object> { { "word", "wrong" }, { "big", 2147483648L }, { "huge", 1e40 }, { "empty", "" }, { "flag", "maybe" } };
+            Assert.Throws<System.ArgumentException>(() => TestableBaseCommand.GetFloatParam(p, "word"));
+            Assert.Throws<System.ArgumentException>(() => TestableBaseCommand.GetIntParam(p, "word"));
+            Assert.Throws<System.ArgumentException>(() => TestableBaseCommand.GetIntParam(p, "big"));
+            Assert.Throws<System.ArgumentException>(() => TestableBaseCommand.GetFloatParam(p, "huge"));
+            Assert.Throws<System.ArgumentException>(() => TestableBaseCommand.GetBoolParam(p, "flag"));
+            Assert.AreEqual(5, TestableBaseCommand.GetIntParam(p, "empty", 5));
+        }
+
         // --- GetDictParam ---
 
         [Test]

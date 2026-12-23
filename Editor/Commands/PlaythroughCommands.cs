@@ -344,7 +344,7 @@ namespace UnityMcpPro
         private static string GenerateScenario(string className, string name, List<object> steps, Func<string, string> keyName, out bool usesInput)
         {
             // A class can't have a member with its own name.
-            if (Array.IndexOf(new[] { "Start", "Check", "Fail", "PressKey", "Click" }, className) >= 0)
+            if (Array.IndexOf(new[] { "Start", "Check", "Fail", "PressKey", "Click", "_assertsPassed", "_assertsFailed" }, className) >= 0)
                 throw new ArgumentException($"A scenario script can't be named '{className}'; nothing was written. Use another file name.");
             string run = className == "RunScenario" ? "RunSteps" : "RunScenario";
 

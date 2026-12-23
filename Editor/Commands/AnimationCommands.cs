@@ -432,14 +432,16 @@ namespace UnityMcpPro
             if (hasDefault && paramType == AnimatorControllerParameterType.Trigger)
                 throw new ArgumentException("A Trigger has no default value. Nothing was changed.");
 
-            float defaultNumber = 0;
+            double defaultNumber = 0;
             bool defaultOn = false;
             if (hasDefault)
             {
                 string text = Convert.ToString(given, CultureInfo.InvariantCulture);
                 bool read = paramType == AnimatorControllerParameterType.Bool ? bool.TryParse(text, out defaultOn)
-                    : float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out defaultNumber) &&
-                        (paramType != AnimatorControllerParameterType.Int || defaultNumber == Mathf.Floor(defaultNumber));
+                    : double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out defaultNumber) &&
+                        (paramType == AnimatorControllerParameterType.Int
+                            ? defaultNumber == Math.Floor(defaultNumber) && defaultNumber >= int.MinValue && defaultNumber <= int.MaxValue
+                            : Math.Abs(defaultNumber) <= float.MaxValue);
                 if (!read)
                     throw new ArgumentException($"default_value '{text}' does not fit the type {paramType}. Nothing was changed.");
             }
@@ -463,10 +465,10 @@ namespace UnityMcpPro
                         switch (paramType)
                         {
                             case AnimatorControllerParameterType.Float:
-                                parameters[i].defaultFloat = defaultNumber;
+                                parameters[i].defaultFloat = (float)defaultNumber;
                                 break;
                             case AnimatorControllerParameterType.Int:
-                                parameters[i].defaultInt = GetIntParam(p, "default_value");
+                                parameters[i].defaultInt = (int)defaultNumber;
                                 break;
                             case AnimatorControllerParameterType.Bool:
                                 parameters[i].defaultBool = defaultOn;

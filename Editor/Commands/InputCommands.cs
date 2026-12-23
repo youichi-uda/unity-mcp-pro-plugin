@@ -288,8 +288,9 @@ namespace UnityMcpPro
             if (mouse == null)
                 throw new InvalidOperationException("No mouse device found.");
 
-            // A state holds everything about the mouse, so the position has to be in each one.
-            var place = mouse.position.ReadValue();
+            // A state holds everything about the mouse, so the position and the buttons have to be in each one.
+            var now = MouseNow(mouse);
+            var place = now.position;
             if (hasPlace)
             {
                 GameInput.RequireInside(x, y);
@@ -299,28 +300,31 @@ namespace UnityMcpPro
             {
                 case "move":
                     var targetPos = relative
-                        ? mouse.position.ReadValue() + new UnityEngine.Vector2(x, y)
+                        ? now.position + new UnityEngine.Vector2(x, y)
                         : new UnityEngine.Vector2(x, y);
-                    InputSystem.QueueStateEvent(mouse, new MouseState { position = targetPos, delta = targetPos - mouse.position.ReadValue() });
+                    QueueMouse(mouse, new MouseState { position = targetPos, delta = targetPos - now.position, buttons = now.buttons });
                     return Queued($"Mouse moved to ({targetPos.x}, {targetPos.y})");
 
                 case "click":
                     var clickMask = GetMouseButtonMaskInputSystem(button);
-                    InputSystem.QueueStateEvent(mouse, new MouseState { position = place, buttons = clickMask });
+                    QueueMouse(mouse, new MouseState { position = place, buttons = (ushort)(now.buttons | clickMask) });
                     UnityEditor.EditorApplication.delayCall += () =>
-                        InputSystem.QueueStateEvent(Mouse.current, new MouseState { position = place, buttons = 0 });
+                    {
+                        var then = MouseNow(mouse);
+                        QueueMouse(mouse, new MouseState { position = then.position, buttons = (ushort)(then.buttons & ~clickMask) });
+                    };
                     return Queued($"Mouse {button} clicked");
 
                 case "press":
-                    InputSystem.QueueStateEvent(mouse, new MouseState { position = place, buttons = GetMouseButtonMaskInputSystem(button) });
+                    QueueMouse(mouse, new MouseState { position = place, buttons = (ushort)(now.buttons | GetMouseButtonMaskInputSystem(button)) });
                     return Queued($"Mouse {button} pressed");
 
                 case "release":
-                    InputSystem.QueueStateEvent(mouse, new MouseState { position = place, buttons = 0 });
+                    QueueMouse(mouse, new MouseState { position = place, buttons = (ushort)(now.buttons & ~GetMouseButtonMaskInputSystem(button)) });
                     return Success($"Mouse {button} released");
 
                 case "scroll":
-                    InputSystem.QueueStateEvent(mouse, new MouseState { position = place, scroll = new UnityEngine.Vector2(0, y) });
+                    QueueMouse(mouse, new MouseState { position = place, scroll = new UnityEngine.Vector2(0, y), buttons = now.buttons });
                     return Queued($"Mouse scrolled {y}");
 
                 default:
@@ -614,6 +618,38 @@ namespace UnityMcpPro
             string warning = GameInput.BackgroundWarning();
             if (warning != null) result["warning"] = warning;
             return result;
+        }
+
+        // What was sent, until the game has read it.
+        private static MouseState? _sentMouse;
+        private static bool _watchingMouse;
+
+        private static void QueueMouse(Mouse mouse, MouseState state)
+        {
+            if (!_watchingMouse)
+            {
+                _watchingMouse = true;
+                // The updates of the editor leave the events of the game in the queue.
+                InputSystem.onAfterUpdate += () => { if (InputState.currentUpdateType != InputUpdateType.Editor) _sentMouse = null; };
+            }
+            InputSystem.QueueStateEvent(mouse, state);
+            _sentMouse = state;
+        }
+
+        private static MouseState MouseNow(Mouse mouse)
+        {
+            if (_sentMouse.HasValue && UnityEditor.EditorApplication.isPlaying) return _sentMouse.Value;
+            var state = new MouseState { position = mouse.position.ReadValue() };
+            void Held(UnityEngine.InputSystem.Controls.ButtonControl control, MouseButton button)
+            {
+                if (control != null && control.isPressed) state.buttons |= (ushort)(1 << (int)button);
+            }
+            Held(mouse.leftButton, MouseButton.Left);
+            Held(mouse.rightButton, MouseButton.Right);
+            Held(mouse.middleButton, MouseButton.Middle);
+            Held(mouse.forwardButton, MouseButton.Forward);
+            Held(mouse.backButton, MouseButton.Back);
+            return state;
         }
 
         private static ushort GetMouseButtonMaskInputSystem(string button)

@@ -570,7 +570,11 @@ namespace UnityMcpPro
                 sampledPoints.Add(container.transform.InverseTransformPoint(new Vector3(
                     Convert.ToSingle(Member.Get(at, "x")), Convert.ToSingle(Member.Get(at, "y")), Convert.ToSingle(Member.Get(at, "z")))));
             }
-            bool closed = (sampledPoints[0] - sampledPoints[segments]).sqrMagnitude < 0.000001f;
+            float length = 0;
+            for (int i = 0; i < segments; i++) length += (sampledPoints[i + 1] - sampledPoints[i]).magnitude;
+            bool closed = (sampledPoints[0] - sampledPoints[segments]).magnitude <= length * 0.0001f;
+            if (length <= 0 && segments >= 3)
+                throw new ArgumentException("The spline has no length. Nothing was made.");
             if (closed && segments < 3)
                 throw new ArgumentException("A closed spline needs segments: 3 or more. Nothing was made.");
 

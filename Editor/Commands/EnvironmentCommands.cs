@@ -519,7 +519,7 @@ namespace UnityMcpPro
                     object after = Member.Get(pipeline, inAsset);
                     if (Convert.ToSingle(after) != Convert.ToSingle(value))
                     {
-                        Member.Set(pipeline, inAsset, Convert.ToInt32(before));
+                        Member.Set(pipeline, inAsset, before);
                         notApplied[key] = $"{pipeline.name} does not take {value} (the nearest it takes is {after}). It is still {before}.";
                         return;
                     }

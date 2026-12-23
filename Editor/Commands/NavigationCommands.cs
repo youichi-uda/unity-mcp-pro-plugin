@@ -143,7 +143,7 @@ namespace UnityMcpPro
             var go = FindGameObject(goPath);
             string shapeStr = GetStringParam(p, "shape");
             var shape = NavMeshObstacleShape.Capsule;
-            if (!string.IsNullOrEmpty(shapeStr) && !Enum.TryParse(shapeStr, true, out shape))
+            if (!string.IsNullOrEmpty(shapeStr) && (!Enum.TryParse(shapeStr, true, out shape) || !Enum.IsDefined(typeof(NavMeshObstacleShape), shape)))
                 throw new ArgumentException($"Unknown shape: {shapeStr}. Use Capsule or Box. Nothing was changed.");
             string sizeStr = GetStringParam(p, "size");
             var size = string.IsNullOrEmpty(sizeStr) ? Vector3.one : TypeParser.ParseVector3(sizeStr);

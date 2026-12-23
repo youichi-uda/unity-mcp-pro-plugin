@@ -174,8 +174,20 @@ namespace UnityMcpPro
             bool flat = !direct && blendTree.blendType != BlendTreeType.Simple1D;
             if (flat && string.IsNullOrEmpty(positionStr))
                 throw new ArgumentException($"This blend tree is {blendTree.blendType}, so position ('x,y') is needed; nothing was added.");
+            string weight = GetStringParam(p, "parameter");
+            if (!direct && !string.IsNullOrEmpty(weight))
+                throw new ArgumentException($"parameter is only for Direct blend trees, and this one is {blendTree.blendType}; nothing was added.");
+            if (direct && !controller.parameters.Any(c => c.type == AnimatorControllerParameterType.Float && c.name == weight))
+                throw new ArgumentException("This blend tree is Direct, so parameter is needed: the Float parameter that is the weight of this motion. The controller has: " +
+                    string.Join(", ", controller.parameters.Where(c => c.type == AnimatorControllerParameterType.Float).Select(c => c.name)) + ". Nothing was added.");
             RecordUndo(blendTree, "Add Blend Tree Motion");
-            if (direct) blendTree.AddChild(clip);
+            if (direct)
+            {
+                blendTree.AddChild(clip);
+                var children = blendTree.children;
+                children[children.Length - 1].directBlendParameter = weight;
+                blendTree.children = children;
+            }
             else if (flat)
             {
                 // 2D blend tree - parse position

@@ -49,44 +49,40 @@ namespace UnityMcpPro
             return defaultValue;
         }
 
+        /// <summary>False when the key is not there, null or empty. A value that is not a number is an error, not the default.</summary>
+        private static bool TryGetNumber(Dictionary<string, object> p, string key, out double number)
+        {
+            number = 0;
+            if (!p.TryGetValue(key, out var val) || val == null || (val is string s && s.Trim().Length == 0)) return false;
+            string text = System.Convert.ToString(val, System.Globalization.CultureInfo.InvariantCulture);
+            if (val is bool || !double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out number))
+                throw new System.ArgumentException($"{key} must be a number, not '{text}'");
+            return true;
+        }
+
         protected static int GetIntParam(Dictionary<string, object> p, string key, int defaultValue = 0)
         {
-            if (p.TryGetValue(key, out var val) && val != null)
-            {
-                if (val is double d) return (int)d;
-                if (val is long l) return (int)l;
-                if (val is int i) return i;
-                if (int.TryParse(val.ToString(), out int parsed)) return parsed;
-            }
-            return defaultValue;
+            if (!TryGetNumber(p, key, out double number)) return defaultValue;
+            if (!(number >= int.MinValue && number <= int.MaxValue))
+                throw new System.ArgumentException($"{key} is too large for a whole number: {p[key]}");
+            return (int)number;
         }
 
         protected static bool GetBoolParam(Dictionary<string, object> p, string key, bool defaultValue = false)
         {
-            if (p.TryGetValue(key, out var val) && val != null)
-            {
-                if (val is bool b) return b;
-                if (bool.TryParse(val.ToString(), out bool parsed)) return parsed;
-            }
-            return defaultValue;
+            if (!p.TryGetValue(key, out var val) || val == null || (val is string s && s.Trim().Length == 0)) return defaultValue;
+            if (val is bool b) return b;
+            return bool.TryParse(val.ToString(), out bool parsed) ? parsed
+                : throw new System.ArgumentException($"{key} must be true or false, not '{val}'");
         }
 
         protected static float GetFloatParam(Dictionary<string, object> p, string key, float defaultValue = 0f)
         {
-            if (p.TryGetValue(key, out var val) && val != null)
-            {
-                float number;
-                if (val is double d) number = (float)d;
-                else if (val is float f) number = f;
-                else if (val is long l) number = l;
-                else if (val is int i) number = i;
-                else if (!float.TryParse(val.ToString(), System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out number)) return defaultValue;
-                if (float.IsInfinity(number) || float.IsNaN(number))
-                    throw new System.ArgumentException($"{key} is too large or not a number: {val}");
-                return number;
-            }
-            return defaultValue;
+            if (!TryGetNumber(p, key, out double number)) return defaultValue;
+            float value = (float)number;
+            if (float.IsInfinity(value) || float.IsNaN(value))
+                throw new System.ArgumentException($"{key} is too large or not a number: {p[key]}");
+            return value;
         }
 
         protected static Dictionary<string, object> GetDictParam(Dictionary<string, object> p, string key)
