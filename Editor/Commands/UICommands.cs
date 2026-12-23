@@ -308,23 +308,25 @@ namespace UnityMcpPro
             if (image == null)
                 throw new ArgumentException($"No Image component on {go.name}");
 
-            RecordUndo(image, "Set UI Image");
-
+            Sprite sprite = null;
             if (!string.IsNullOrEmpty(spritePath))
             {
-                var sprite = AssetDatabase.LoadAssetAtPath<Sprite>(spritePath);
-                if (sprite != null)
-                    image.sprite = sprite;
+                sprite = AssetDatabase.LoadAssetAtPath<Sprite>(spritePath);
+                if (sprite == null)
+                    throw new ArgumentException(AssetDatabase.LoadAssetAtPath<Texture2D>(spritePath) != null
+                        ? $"{spritePath} is a texture, not a sprite; nothing was changed. Set its texture type to Sprite first (set_texture_import)."
+                        : $"No sprite at '{spritePath}'; nothing was changed.");
             }
+            var type = image.type;
+            if (!string.IsNullOrEmpty(typeStr) &&
+                (!Enum.TryParse(typeStr, true, out type) || !Enum.IsDefined(typeof(Image.Type), type)))
+                throw new ArgumentException($"Unknown image type: {typeStr}. Use: {string.Join(", ", Enum.GetNames(typeof(Image.Type)))}");
+            var color = string.IsNullOrEmpty(colorStr) ? image.color : TypeParser.ParseColor(colorStr);
 
-            if (!string.IsNullOrEmpty(colorStr))
-                image.color = TypeParser.ParseColor(colorStr);
-
-            if (!string.IsNullOrEmpty(typeStr))
-            {
-                if (Enum.TryParse<Image.Type>(typeStr, true, out var imgType))
-                    image.type = imgType;
-            }
+            RecordUndo(image, "Set UI Image");
+            if (sprite != null) image.sprite = sprite;
+            image.color = color;
+            image.type = type;
 
             if (p.ContainsKey("raycast_target"))
                 image.raycastTarget = GetBoolParam(p, "raycast_target", true);
