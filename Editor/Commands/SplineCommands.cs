@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using UnityEditor;
 using UnityEngine;
@@ -99,93 +100,82 @@ namespace UnityMcpPro
             if (knotStrings == null || knotStrings.Length == 0)
                 throw new ArgumentException("knots array is required and must contain at least one position");
 
+            var points = knotStrings.Select(ParseVec3).ToArray();
+            ReadTangentMode(tangentMode);
+
             var go = new GameObject(name);
             Undo.RegisterCreatedObjectUndo(go, "MCP: Create Spline");
-
-            var container = go.AddComponent(_splineContainerType);
-
-            // Get the Spline from the container
-            var splineProp = _splineContainerType.GetProperty("Spline");
-            var spline = splineProp?.GetValue(container);
-
-            if (spline == null)
-            {
-                // Try Splines list
-                var splinesProp = _splineContainerType.GetProperty("Splines");
-                if (splinesProp != null)
-                {
-                    var splines = splinesProp.GetValue(container);
-                    var countProp = splines.GetType().GetProperty("Count");
-                    if (countProp != null && (int)countProp.GetValue(splines) > 0)
-                    {
-                        var indexer = splines.GetType().GetProperty("Item");
-                        spline = indexer?.GetValue(splines, new object[] { 0 });
-                    }
-                }
-            }
-
-            if (spline == null)
-                throw new InvalidOperationException("Failed to get Spline from SplineContainer");
-
-            // Add knots
-            var addMethod = _splineType.GetMethod("Add", new[] { _bezierKnotType });
-            foreach (var knotStr in knotStrings)
-            {
-                var pos = ParseVec3(knotStr);
-                var knot = CreateBezierKnot(pos);
-                addMethod?.Invoke(spline, new[] { knot });
-            }
-
-            // Set closed
-            var closedProp = _splineType.GetProperty("Closed");
-            closedProp?.SetValue(spline, closed);
-
-            // Set tangent mode if applicable
-            if (tangentMode.ToLower() != "autosmooth")
-            {
-                var setTangentMode = FindSetTangentModeMethod();
-                if (setTangentMode != null)
-                {
-                    var tangentModeType = FindType("UnityEngine.Splines.TangentMode");
-                    if (tangentModeType != null)
-                    {
-                        object mode;
-                        switch (tangentMode.ToLower())
-                        {
-                            case "linear": mode = Enum.Parse(tangentModeType, "Linear"); break;
-                            case "bezier": mode = Enum.Parse(tangentModeType, "Bezier"); break;
-                            default: mode = Enum.Parse(tangentModeType, "AutoSmooth"); break;
-                        }
-
-                        var countProp = _splineType.GetProperty("Count");
-                        int count = countProp != null ? (int)countProp.GetValue(spline) : 0;
-                        for (int i = 0; i < count; i++)
-                        {
-                            try { setTangentMode.Invoke(null, new object[] { spline, i, mode }); }
-                            catch { /* Mode setting is optional */ }
-                        }
-                    }
-                }
-            }
-
-            EditorUtility.SetDirty(go);
+            int count = AddSpline(go, points, closed, tangentMode);
 
             return new Dictionary<string, object>
             {
                 { "success", true },
                 { "gameObject", name },
                 { "path", GetGameObjectPath(go) },
-                { "knotCount", knotStrings.Length },
+                { "knotCount", count },
                 { "closed", closed },
                 { "tangentMode", tangentMode }
             };
         }
 
-        private static MethodInfo FindSetTangentModeMethod()
+        /// <summary>
+        /// Gives the object a SplineContainer with one spline through the points (local
+        /// positions) and returns how many knots it has.
+        /// </summary>
+        public static int AddSpline(GameObject go, Vector3[] points, bool closed, string tangentMode)
         {
-            var utilType = FindType("UnityEngine.Splines.SplineUtility");
-            if (utilType == null) return null;
-            return utilType.GetMethod("SetTangentMode", BindingFlags.Public | BindingFlags.Static);
+            if (!EnsureSplinePackage())
+                throw new InvalidOperationException("Unity Splines package (com.unity.splines) is not installed. Please install it via Package Manager.");
+
+            var spline = GetSplineFromContainer(go.AddComponent(_splineContainerType));
+            var add = _splineType.GetMethod("Add", new[] { _bezierKnotType });
+            var clear = _splineType.GetMethod("Clear", Type.EmptyTypes);
+            if (add == null || clear == null)
+                throw new InvalidOperationException("This version of the Splines package is not supported: Spline.Add was not found");
+
+            clear.Invoke(spline, null);
+            foreach (var point in points) add.Invoke(spline, new[] { CreateBezierKnot(point) });
+            Member.Set(spline, "Closed", closed);
+
+            // Knots come in without tangents, which is a polyline until a mode is applied.
+            foreach (string mode in ReadTangentMode(tangentMode)) SetTangentMode(spline, mode);
+
+            EditorUtility.SetDirty(go);
+            return (int)Member.Get(spline, "Count");
+        }
+
+        /// <summary>The Unity tangent modes to apply, in order, for a tangent_mode argument.</summary>
+        public static string[] ReadTangentMode(string name)
+        {
+            switch (name.ToLowerInvariant())
+            {
+                case "autosmooth": return new[] { "AutoSmooth" };
+                case "linear": return new[] { "Linear" };
+                // Handles to edit by hand: start from the smooth curve, then free them.
+                case "bezier":
+                case "mirrored": return new[] { "AutoSmooth", "Mirrored" };
+                case "continuous": return new[] { "AutoSmooth", "Continuous" };
+                case "broken": return new[] { "AutoSmooth", "Broken" };
+                default:
+                    throw new ArgumentException($"Unknown tangent_mode: {name}. Use: AutoSmooth, Linear, Bezier, Mirrored, Continuous, Broken");
+            }
+        }
+
+        private static void SetTangentMode(object spline, string mode)
+        {
+            var modeType = FindType("UnityEngine.Splines.TangentMode");
+            var set = modeType == null ? null : _splineType.GetMethod("SetTangentMode", new[] { modeType });
+            if (set != null)
+            {
+                set.Invoke(spline, new[] { Enum.Parse(modeType, mode) });
+                return;
+            }
+            // Splines 1.x has one type for the whole spline.
+            var editType = _splineType.GetProperty("EditType");
+            if (editType == null)
+                throw new InvalidOperationException("This version of the Splines package is not supported: SetTangentMode was not found");
+            editType.SetValue(spline, Enum.Parse(editType.PropertyType,
+                mode == "AutoSmooth" ? "CatmullRom" : mode == "Linear" ? "Linear" : "Bezier"));
         }
 
         private static object AddSplineKnot(Dictionary<string, object> p)
