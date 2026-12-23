@@ -92,6 +92,7 @@ namespace UnityMcpPro
             foreach (var root in rootObjects)
             {
                 var renderersByMat = new Dictionary<Material, List<string>>();
+                var writer = new SceneLookup.PathWriter();
                 foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
                 {
                     if (!renderer.enabled) continue;
@@ -105,7 +106,7 @@ namespace UnityMcpPro
                         if (!renderersByMat.ContainsKey(mat))
                             renderersByMat[mat] = new List<string>();
                         if (renderersByMat[mat].Count < 5)
-                            renderersByMat[mat].Add(GetGameObjectPath(renderer.gameObject));
+                            renderersByMat[mat].Add(GetGameObjectPath(renderer.gameObject, writer));
                     }
                 }
 

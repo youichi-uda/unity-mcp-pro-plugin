@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEngine;
@@ -75,6 +76,9 @@ namespace UnityMcpPro
             };
         }
 
+        /// <summary>Looks every path up before anything changes, so a bad one can't leave the job half done.</summary>
+        private static List<GameObject> FindAllTargets(string[] paths) => paths.Select(FindGameObject).ToList();
+
         private static object BatchSetLayer(Dictionary<string, object> p)
         {
             var paths = GetStringListParam(p, "game_object_paths");
@@ -95,12 +99,12 @@ namespace UnityMcpPro
                     throw new ArgumentException($"Layer not found: {layer}");
             }
 
+            var targets = FindAllTargets(paths);
             int modified = 0;
             Undo.SetCurrentGroupName("MCP: Batch Set Layer");
 
-            foreach (var path in paths)
+            foreach (var go in targets)
             {
-                var go = FindGameObject(path);
                 SetLayerRecursive(go, layerIdx, includeChildren, ref modified);
             }
 
@@ -135,12 +139,12 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(tag))
                 throw new ArgumentException("tag is required");
 
+            var targets = FindAllTargets(paths);
             int modified = 0;
             Undo.SetCurrentGroupName("MCP: Batch Set Tag");
 
-            foreach (var path in paths)
+            foreach (var go in targets)
             {
-                var go = FindGameObject(path);
                 Undo.RecordObject(go, "MCP: Batch Set Tag");
                 go.tag = tag;
                 modified++;
@@ -178,12 +182,12 @@ namespace UnityMcpPro
                 }
             }
 
+            var targets = FindAllTargets(paths);
             int modified = 0;
             Undo.SetCurrentGroupName("MCP: Batch Set Static");
 
-            foreach (var path in paths)
+            foreach (var go in targets)
             {
-                var go = FindGameObject(path);
                 SetStaticRecursive(go, flags, includeChildren, ref modified);
             }
 
@@ -223,12 +227,12 @@ namespace UnityMcpPro
                 throw new ArgumentException($"Component type not found: {componentName}");
 
             var props = GetDictParam(p, "properties");
+            var targets = FindAllTargets(paths);
             int added = 0;
             Undo.SetCurrentGroupName("MCP: Batch Add Component");
 
-            foreach (var path in paths)
+            foreach (var go in targets)
             {
-                var go = FindGameObject(path);
                 var comp = Undo.AddComponent(go, componentType);
                 added++;
 

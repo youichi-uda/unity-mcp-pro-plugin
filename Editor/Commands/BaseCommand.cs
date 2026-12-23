@@ -92,44 +92,8 @@ namespace UnityMcpPro
             return null;
         }
 
-        protected static GameObject FindGameObject(string path)
-        {
-            if (string.IsNullOrEmpty(path))
-                throw new ArgumentException("GameObject path cannot be empty");
-
-            // Try by exact path first (starting with /)
-            if (path.StartsWith("/"))
-            {
-                var go = GameObject.Find(path);
-                if (go != null) return go;
-            }
-
-            // Try by name
-            var found = GameObject.Find(path);
-            if (found != null) return found;
-
-            // Try searching all root objects
-            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
-            foreach (var root in scene.GetRootGameObjects())
-            {
-                if (root.name == path) return root;
-                var child = FindChildRecursive(root.transform, path);
-                if (child != null) return child.gameObject;
-            }
-
-            throw new ArgumentException($"GameObject not found: {path}");
-        }
-
-        private static Transform FindChildRecursive(Transform parent, string name)
-        {
-            foreach (Transform child in parent)
-            {
-                if (child.name == name) return child;
-                var found = FindChildRecursive(child, name);
-                if (found != null) return found;
-            }
-            return null;
-        }
+        /// <summary>Throws when nothing matches, and when several objects do.</summary>
+        protected static GameObject FindGameObject(string path) => SceneLookup.Find(path);
 
         protected static void ThrowIfPlaying(string commandName)
         {
@@ -159,26 +123,33 @@ namespace UnityMcpPro
             Undo.RecordObject(obj, $"MCP: {actionName}");
         }
 
-        protected static string GetGameObjectPath(GameObject go)
-        {
-            string path = "/" + go.name;
-            var parent = go.transform.parent;
-            while (parent != null)
-            {
-                path = "/" + parent.name + path;
-                parent = parent.parent;
-            }
-            return path;
-        }
+        /// <summary>
+        /// Pass one writer for a long list of objects; without it the siblings are read each time.
+        /// </summary>
+        protected static string GetGameObjectPath(GameObject go, SceneLookup.PathWriter writer = null)
+            => (writer ?? new SceneLookup.PathWriter()).Of(go);
 
+        /// <summary>
+        /// "BoxCollider", or "BoxCollider[1]" (0-based) when the object has several of them.
+        /// </summary>
         protected static Component FindComponent(GameObject go, string componentName)
         {
-            foreach (var comp in go.GetComponents<Component>())
-            {
-                if (comp != null && comp.GetType().Name.Equals(componentName, StringComparison.OrdinalIgnoreCase))
-                    return comp;
-            }
-            throw new ArgumentException($"Component '{componentName}' not found on {go.name}");
+            string typeName = componentName;
+            int index = -1;
+            int open = componentName.IndexOf('[');
+            if (open > 0 && componentName.EndsWith("]") &&
+                int.TryParse(componentName.Substring(open + 1, componentName.Length - open - 2), out index))
+                typeName = componentName.Substring(0, open);
+
+            var matches = go.GetComponents<Component>()
+                .Where(c => c != null && c.GetType().Name.Equals(typeName, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (open < 0 && matches.Count == 1) return matches[0];
+            if (index >= 0 && index < matches.Count) return matches[index];
+            if (matches.Count == 0)
+                throw new ArgumentException($"Component '{typeName}' not found on {go.name}");
+            throw new ArgumentException(
+                $"{go.name} has {matches.Count} {typeName} component(s). Use {typeName}[0] to {typeName}[{matches.Count - 1}].");
         }
 
         // Version-guarded scene object queries:

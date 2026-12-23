@@ -633,6 +633,19 @@ public static class McpDynamicScript
                         };
                     }
 
+                    // A path with an index, or a partial path
+                    go = SceneLookup.FindAll(path).Find(g => g.activeInHierarchy);
+                    if (go != null)
+                    {
+                        return new Dictionary<string, object>
+                        {
+                            { "found", true },
+                            { "path", GetGameObjectPath(go) },
+                            { "name", go.name },
+                            { "waitTime", Math.Round(EditorApplication.timeSinceStartup - startTime, 3) }
+                        };
+                    }
+
                     // Also try recursive search
                     var scene = SceneManager.GetActiveScene();
                     foreach (var root in scene.GetRootGameObjects())

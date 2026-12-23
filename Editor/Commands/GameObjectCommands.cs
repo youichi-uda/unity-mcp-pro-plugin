@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using UnityEditor;
 using UnityEngine;
@@ -106,11 +107,14 @@ namespace UnityMcpPro
             var go = FindGameObject(path);
             var components = go.GetComponents<Component>();
             var result = new List<object>();
+            var seen = new Dictionary<string, int>();
 
             foreach (var comp in components)
             {
                 if (comp == null) continue;
                 string typeName = comp.GetType().Name;
+                seen.TryGetValue(typeName, out int index);
+                seen[typeName] = index + 1;
 
                 if (componentFilter != null &&
                     !typeName.Equals(componentFilter, StringComparison.OrdinalIgnoreCase))
@@ -120,6 +124,9 @@ namespace UnityMcpPro
                 {
                     { "type", typeName }
                 };
+                // For update_component: BoxCollider[1] is the one with index 1.
+                if (components.Count(c => c != null && c.GetType().Name == typeName) > 1)
+                    compData["index"] = index;
 
                 // Serialize properties using SerializedObject
                 var so = new SerializedObject(comp);
@@ -420,6 +427,7 @@ namespace UnityMcpPro
                 candidates = allObjects.ToArray();
             }
 
+            var writer = new SceneLookup.PathWriter();
             foreach (var go in candidates)
             {
                 if (results.Count >= maxResults) break;
@@ -443,7 +451,7 @@ namespace UnityMcpPro
                 results.Add(new Dictionary<string, object>
                 {
                     { "name", go.name },
-                    { "path", GetGameObjectPath(go) },
+                    { "path", GetGameObjectPath(go, writer) },
                     { "tag", go.tag },
                     { "layer", LayerMask.LayerToName(go.layer) },
                     { "active", go.activeSelf },
