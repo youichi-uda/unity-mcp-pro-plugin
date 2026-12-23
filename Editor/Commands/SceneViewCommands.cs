@@ -64,6 +64,7 @@ namespace UnityMcpPro
             var pos = string.IsNullOrEmpty(posStr) ? default : TypeParser.ParseVector3(posStr);
             DrawCameraMode? mode = string.IsNullOrEmpty(drawMode) ? (DrawCameraMode?)null : ParseDrawMode(drawMode)
                 ?? throw new ArgumentException($"Unknown draw_mode: {drawMode}. Use Shaded, Wireframe, ShadedWireframe or a name of DrawCameraMode. Nothing was changed.");
+            var cameraMode = mode.HasValue ? SceneView.GetBuiltinCameraMode(mode.Value) : default;
 
             var changes = new List<string>();
 
@@ -102,12 +103,7 @@ namespace UnityMcpPro
             {
                 if (mode.HasValue)
                 {
-                    sv.cameraMode = new SceneView.CameraMode
-                    {
-                        drawMode = mode.Value,
-                        name = mode.Value.ToString(),
-                        section = "Shading Mode"
-                    };
+                    sv.cameraMode = cameraMode;
                     changes.Add("drawMode");
                 }
             }

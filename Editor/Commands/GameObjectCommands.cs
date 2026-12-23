@@ -30,6 +30,14 @@ namespace UnityMcpPro
             string parentPath = GetStringParam(p, "parent");
             var parent = string.IsNullOrEmpty(parentPath) ? null : FindGameObject(parentPath).transform;
 
+            // Read before the object is made, so that an error leaves nothing behind.
+            var props = GetDictParam(p, "properties");
+            Vector3? Read(string key) => props != null && props.TryGetValue(key, out var given) && given != null
+                ? TypeParser.ParseVector3(given.ToString()) : (Vector3?)null;
+            var position = Read("position");
+            var rotation = Read("rotation");
+            var scale = Read("scale");
+
             GameObject go;
 
             switch (type.ToLower())
@@ -44,21 +52,14 @@ namespace UnityMcpPro
             }
 
             go.name = name;
-            // Right away, so that an error below takes the object away again.
-            Undo.RegisterCreatedObjectUndo(go, $"MCP: Create {name}");
             if (parent != null) go.transform.SetParent(parent, false);
 
-            // Apply initial properties
-            var props = GetDictParam(p, "properties");
-            if (props != null)
-            {
-                if (props.TryGetValue("position", out var pos))
-                    go.transform.position = TypeParser.ParseVector3(pos.ToString());
-                if (props.TryGetValue("rotation", out var rot))
-                    go.transform.eulerAngles = TypeParser.ParseVector3(rot.ToString());
-                if (props.TryGetValue("scale", out var scl))
-                    go.transform.localScale = TypeParser.ParseVector3(scl.ToString());
-            }
+            if (position.HasValue) go.transform.position = position.Value;
+            if (rotation.HasValue) go.transform.eulerAngles = rotation.Value;
+            if (scale.HasValue) go.transform.localScale = scale.Value;
+
+            // Last: a redo brings the object back as it is here.
+            Undo.RegisterCreatedObjectUndo(go, $"MCP: Create {name}");
 
             return new Dictionary<string, object>
             {

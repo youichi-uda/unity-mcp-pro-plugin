@@ -381,15 +381,18 @@ namespace UnityMcpPro
             {
                 foreach (var (vk, scan) in keysToPress) { SendKeyDown(vk, scan); _heldScanCodes.Add(scan); }
             }
-            catch
+            catch (InvalidOperationException ex)
             {
                 // Not one of two keys down.
+                var stuck = new List<string>();
                 foreach (var (vk, scan) in keysToPress)
                 {
-                    try { SendKeyUp(vk, scan); } catch (InvalidOperationException) { }
-                    _heldScanCodes.Remove(scan);
+                    if (!_heldScanCodes.Contains(scan)) continue;
+                    try { SendKeyUp(vk, scan); _heldScanCodes.Remove(scan); }
+                    catch (InvalidOperationException) { stuck.Add(((char)vk).ToString()); }
                 }
-                throw;
+                if (stuck.Count == 0) throw;
+                throw new InvalidOperationException($"{ex.Message} {string.Join(", ", stuck)} was already down and could not be let go: call simulate_key with action 'release' for it.");
             }
 
             if (duration > 0)
