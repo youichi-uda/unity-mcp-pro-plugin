@@ -27,27 +27,15 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(targetScript))
                 throw new ArgumentException("target_script is required");
 
-            // Resolve the target class name
-            string className = Path.GetFileNameWithoutExtension(targetScript);
-            Type targetType = null;
-
-            // Try to find the type in all loaded assemblies
-            foreach (var assembly in AssemblyCompat.GetAssemblies())
-            {
-                foreach (var type in assembly.GetTypes())
-                {
-                    if (type.Name == className && typeof(MonoBehaviour).IsAssignableFrom(type))
-                    {
-                        targetType = type;
-                        break;
-                    }
-                }
-                if (targetType != null) break;
-            }
-
-            if (targetType == null)
-                throw new ArgumentException(
-                    $"MonoBehaviour '{className}' not found in the compiled project. Create it (and wait for compilation) before generating its inspector.");
+            // The class can be in a namespace, so the generated code names it in full.
+            Type targetType = targetScript.EndsWith(".cs")
+                ? AssetDatabase.LoadAssetAtPath<MonoScript>(targetScript)?.GetClass() : null;
+            if (targetType == null || !typeof(MonoBehaviour).IsAssignableFrom(targetType))
+                targetType = FindType(targetScript.EndsWith(".cs") ? Path.GetFileNameWithoutExtension(targetScript) : targetScript,
+                    typeof(MonoBehaviour), "generating its inspector");
+            RequireVisible(targetType);
+            string className = targetType.Name;
+            string typeReference = CodeName(targetType);
 
             string scriptPath = GetStringParam(p, "script_path", $"Assets/Editor/{className}Editor.cs");
             if (!scriptPath.EndsWith(".cs"))
@@ -55,6 +43,10 @@ namespace UnityMcpPro
 
             // Get field customizations
             var fieldsList = p.ContainsKey("fields") ? p["fields"] as List<object> : null;
+
+            CheckInspectorFields(targetType, fieldsList);
+            string editorClass = ClassNameOf(scriptPath);
+            RefuseTakenTypeNames(new[] { editorClass }, scriptPath);
 
             // Discover serialized fields from the target type
             var discoveredFields = new List<Dictionary<string, string>>();
@@ -83,8 +75,8 @@ namespace UnityMcpPro
             sb.AppendLine("using UnityEditor;");
             sb.AppendLine("using UnityEngine;");
             sb.AppendLine();
-            sb.AppendLine($"[CustomEditor(typeof({className}))]");
-            sb.AppendLine($"public class {className}Editor : Editor");
+            sb.AppendLine($"[CustomEditor(typeof({typeReference}))]");
+            sb.AppendLine($"public class {editorClass} : Editor");
             sb.AppendLine("{");
 
             // Declare SerializedProperty fields
@@ -190,7 +182,7 @@ namespace UnityMcpPro
                         case "button":
                             sb.AppendLine($"        if (GUILayout.Button(\"{label}\"))");
                             sb.AppendLine("        {");
-                            sb.AppendLine($"            (({className})target).{fieldName}();");
+                            sb.AppendLine($"            (({typeReference})target).{fieldName}();");
                             sb.AppendLine("        }");
                             break;
                         case "space":
@@ -426,19 +418,65 @@ namespace UnityMcpPro
             };
         }
 
-        private static bool TypeExists(string name)
+        /// <summary>
+        /// Finds a compiled type by its full name, or by its short name when only one has it.
+        /// typeof(X) on a type that doesn't exist breaks the whole project's compile.
+        /// </summary>
+        private static Type FindType(string name, Type baseType, string purpose)
         {
+            string fullName = name.Replace("global::", "");
+            var matches = new List<Type>();
             foreach (var assembly in AssemblyCompat.GetAssemblies())
             {
-                try
-                {
-                    foreach (var type in assembly.GetTypes())
-                        if (type.Name == name || type.FullName == name)
-                            return true;
-                }
-                catch (ReflectionTypeLoadException) { }
+                Type[] types;
+                try { types = assembly.GetTypes(); }
+                catch (ReflectionTypeLoadException ex) { types = ex.Types.Where(x => x != null).ToArray(); }
+                matches.AddRange(types.Where(type => !type.IsGenericTypeDefinition && baseType.IsAssignableFrom(type) &&
+                    (type.Name == fullName || type.FullName.Replace('+', '.') == fullName.Replace('+', '.'))));
             }
-            return false;
+
+            var exact = matches.Where(type => type.FullName.Replace('+', '.') == fullName.Replace('+', '.')).ToList();
+            if (exact.Count > 0) matches = exact;
+            // An internal type of some library is no match for the user's own.
+            if (matches.Count > 1 && matches.Any(type => type.IsVisible)) matches = matches.Where(type => type.IsVisible).ToList();
+            if (matches.Count == 0)
+                throw new ArgumentException(
+                    $"{(baseType == typeof(object) ? "Type" : baseType.Name)} '{name}' not found in the compiled project. Create it (and wait for compilation) before {purpose}.");
+            if (matches.Count > 1)
+                throw new ArgumentException($"'{name}' is the name of {matches.Count} types. Give the full name: " +
+                    string.Join(", ", matches.Take(5).Select(type => type.FullName.Replace('+', '.'))));
+            return matches[0];
+        }
+
+        private static void RequireVisible(Type type)
+        {
+            if (!type.IsVisible)
+                throw new ArgumentException($"'{type.FullName.Replace('+', '.')}' is not public, so an editor script can't use it. Make the type public first.");
+        }
+
+        private static string CodeName(Type type) => "global::" + type.FullName.Replace('+', '.');
+
+        /// <summary>A button for a missing method would not compile, and a missing field fails each time the inspector draws.</summary>
+        private static void CheckInspectorFields(Type targetType, List<object> fields)
+        {
+            foreach (var field in (fields ?? new List<object>()).OfType<Dictionary<string, object>>())
+            {
+                string name = GetStringParam(field, "name", "");
+                string type = GetStringParam(field, "type", "default");
+                if (type == "space" || type == "header") continue;
+                if (type == "button")
+                {
+                    if (!targetType.GetMethods().Any(m => m.Name == name && !m.IsStatic && !m.IsGenericMethod &&
+                            m.GetParameters().All(x => x.IsOptional)))
+                        throw new ArgumentException($"{targetType.Name} has no public method '{name}' that a button can call without arguments; nothing was written");
+                    continue;
+                }
+                bool found = false;
+                for (var t = targetType; t != null && !found; t = t.BaseType)
+                    found = t.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly) != null;
+                if (!found)
+                    throw new ArgumentException($"{targetType.Name} has no field '{name}'; nothing was written");
+            }
         }
 
         private static object CreatePropertyDrawer(Dictionary<string, object> p)
@@ -449,12 +487,10 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(targetType))
                 throw new ArgumentException("target_type is required");
 
-            // typeof(X) on a type that doesn't exist breaks the whole project's compile.
-            if (!TypeExists(targetType))
-                throw new ArgumentException(
-                    $"Type '{targetType}' not found in the compiled project. Create it (and wait for compilation) before generating its property drawer.");
+            Type type = FindType(targetType, typeof(object), "generating its property drawer");
+            RequireVisible(type);
 
-            string scriptPath = GetStringParam(p, "script_path", $"Assets/Editor/{targetType}Drawer.cs");
+            string scriptPath = GetStringParam(p, "script_path", $"Assets/Editor/{type.Name}Drawer.cs");
             string layout = GetStringParam(p, "layout", "single_line");
             string[] fields = GetStringListParam(p, "fields");
 
@@ -465,8 +501,10 @@ namespace UnityMcpPro
             sb.AppendLine("using UnityEditor;");
             sb.AppendLine("using UnityEngine;");
             sb.AppendLine();
-            sb.AppendLine($"[CustomPropertyDrawer(typeof({targetType}))]");
-            sb.AppendLine($"public class {targetType}Drawer : PropertyDrawer");
+            string drawerClass = ClassNameOf(scriptPath);
+            RefuseTakenTypeNames(new[] { drawerClass }, scriptPath);
+            sb.AppendLine($"[CustomPropertyDrawer(typeof({CodeName(type)}))]");
+            sb.AppendLine($"public class {drawerClass} : PropertyDrawer");
             sb.AppendLine("{");
 
             if (layout == "single_line")
