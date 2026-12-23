@@ -289,6 +289,7 @@ namespace UnityMcpPro
                 throw new InvalidOperationException("No mouse device found.");
 
             // A state holds everything about the mouse, so the position and the buttons have to be in each one.
+            _finishClick?.Invoke();
             var now = MouseNow(mouse);
             var place = now.position;
             if (hasPlace)
@@ -308,11 +309,16 @@ namespace UnityMcpPro
                 case "click":
                     var clickMask = GetMouseButtonMaskInputSystem(button);
                     QueueMouse(mouse, new MouseState { position = place, buttons = (ushort)(now.buttons | clickMask) });
-                    UnityEditor.EditorApplication.delayCall += () =>
+                    // The next mouse action ends the click first, so that it does not become a drag.
+                    Action finish = null;
+                    finish = () =>
                     {
-                        var then = MouseNow(mouse);
-                        QueueMouse(mouse, new MouseState { position = then.position, buttons = (ushort)(then.buttons & ~clickMask) });
+                        if (_finishClick != finish) return;
+                        _finishClick = null;
+                        QueueMouse(mouse, new MouseState { position = place, buttons = (ushort)(MouseNow(mouse).buttons & ~clickMask) });
                     };
+                    _finishClick = finish;
+                    UnityEditor.EditorApplication.delayCall += () => finish();
                     return Queued($"Mouse {button} clicked");
 
                 case "press":
@@ -623,6 +629,7 @@ namespace UnityMcpPro
         // What was sent, until the game has read it.
         private static MouseState? _sentMouse;
         private static bool _watchingMouse;
+        private static Action _finishClick;
 
         private static void QueueMouse(Mouse mouse, MouseState state)
         {

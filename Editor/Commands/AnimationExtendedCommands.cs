@@ -174,6 +174,8 @@ namespace UnityMcpPro
             bool flat = !direct && blendTree.blendType != BlendTreeType.Simple1D;
             if (flat && string.IsNullOrEmpty(positionStr))
                 throw new ArgumentException($"This blend tree is {blendTree.blendType}, so position ('x,y') is needed; nothing was added.");
+            if (!flat && !direct && (!p.TryGetValue("threshold", out var given) || given == null))
+                throw new ArgumentException("This blend tree is Simple1D, so threshold is needed: the value of the parameter at which this motion plays alone. Nothing was added.");
             string weight = GetStringParam(p, "parameter");
             if (!direct && !string.IsNullOrEmpty(weight))
                 throw new ArgumentException($"parameter is only for Direct blend trees, and this one is {blendTree.blendType}; nothing was added.");

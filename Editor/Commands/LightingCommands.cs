@@ -75,23 +75,20 @@ namespace UnityMcpPro
             string ambientColorStr = GetStringParam(p, "ambient_color");
             string fogColorStr = GetStringParam(p, "fog_color");
 
-            if (!string.IsNullOrEmpty(ambientModeStr))
-            {
-                if (Enum.TryParse<AmbientMode>(ambientModeStr, true, out var mode))
-                    RenderSettings.ambientMode = mode;
-            }
+            // Undo does not cover these, so everything is read before the first change.
+            var mode = RenderSettings.ambientMode;
+            if (!string.IsNullOrEmpty(ambientModeStr) && (!Enum.TryParse(ambientModeStr, true, out mode) || !Enum.IsDefined(typeof(AmbientMode), mode)))
+                throw new ArgumentException($"Unknown ambient_mode: {ambientModeStr}. Use {string.Join(", ", Enum.GetNames(typeof(AmbientMode)))}. Nothing was changed.");
+            var ambient = string.IsNullOrEmpty(ambientColorStr) ? RenderSettings.ambientLight : TypeParser.ParseColor(ambientColorStr);
+            bool fog = GetBoolParam(p, "fog_enabled", RenderSettings.fog);
+            var fogColor = string.IsNullOrEmpty(fogColorStr) ? RenderSettings.fogColor : TypeParser.ParseColor(fogColorStr);
+            float fogDensity = GetFloatParam(p, "fog_density", RenderSettings.fogDensity);
 
-            if (!string.IsNullOrEmpty(ambientColorStr))
-                RenderSettings.ambientLight = TypeParser.ParseColor(ambientColorStr);
-
-            if (p.ContainsKey("fog_enabled"))
-                RenderSettings.fog = GetBoolParam(p, "fog_enabled");
-
-            if (!string.IsNullOrEmpty(fogColorStr))
-                RenderSettings.fogColor = TypeParser.ParseColor(fogColorStr);
-
-            if (p.ContainsKey("fog_density"))
-                RenderSettings.fogDensity = GetFloatParam(p, "fog_density", 0.01f);
+            if (!string.IsNullOrEmpty(ambientModeStr)) RenderSettings.ambientMode = mode;
+            if (!string.IsNullOrEmpty(ambientColorStr)) RenderSettings.ambientLight = ambient;
+            RenderSettings.fog = fog;
+            if (!string.IsNullOrEmpty(fogColorStr)) RenderSettings.fogColor = fogColor;
+            RenderSettings.fogDensity = fogDensity;
 
             return new Dictionary<string, object>
             {

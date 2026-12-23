@@ -57,6 +57,8 @@ namespace UnityMcpPro
             float size = GetFloatParam(p, "size", -1f);
             string drawMode = GetStringParam(p, "draw_mode");
 
+            GetBoolParam(p, "orthographic"); // a value that can't be read is an error before anything moves
+
             var changes = new List<string>();
 
             if (!string.IsNullOrEmpty(pivotStr))

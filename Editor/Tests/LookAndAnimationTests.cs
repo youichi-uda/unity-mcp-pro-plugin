@@ -199,6 +199,15 @@ namespace UnityMcpPro.Tests
         }
 
         [Test]
+        public void ACommandThatFails_LeavesNothingBehind()
+        {
+            NavigationCommands.Register(_router);
+            Assert.Throws<ArgumentException>(() => Run("add_navmesh_obstacle", "game_object_path", "/McpLook", "shape", "Box", "carve", "maybe"));
+            Assert.IsNull(_root.GetComponent<UnityEngine.AI.NavMeshObstacle>());
+            Assert.IsNotNull(_root);
+        }
+
+        [Test]
         public void Input_IsRefused_WhenTheGameDoesNotRun()
         {
             Assert.Throws<InvalidOperationException>(() => Run("simulate_key", "key", "W"));

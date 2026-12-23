@@ -49,11 +49,11 @@ namespace UnityMcpPro
             return defaultValue;
         }
 
-        /// <summary>False when the key is not there, null or empty. A value that is not a number is an error, not the default.</summary>
+        /// <summary>False when the key is not there or null. A value that is not a number is an error, not the default.</summary>
         private static bool TryGetNumber(Dictionary<string, object> p, string key, out double number)
         {
             number = 0;
-            if (!p.TryGetValue(key, out var val) || val == null || (val is string s && s.Trim().Length == 0)) return false;
+            if (!p.TryGetValue(key, out var val) || val == null) return false;
             string text = System.Convert.ToString(val, System.Globalization.CultureInfo.InvariantCulture);
             if (val is bool || !double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out number))
                 throw new System.ArgumentException($"{key} must be a number, not '{text}'");
@@ -65,12 +65,14 @@ namespace UnityMcpPro
             if (!TryGetNumber(p, key, out double number)) return defaultValue;
             if (!(number >= int.MinValue && number <= int.MaxValue))
                 throw new System.ArgumentException($"{key} is too large for a whole number: {p[key]}");
+            if (number != System.Math.Floor(number))
+                throw new System.ArgumentException($"{key} must be a whole number, not {p[key]}");
             return (int)number;
         }
 
         protected static bool GetBoolParam(Dictionary<string, object> p, string key, bool defaultValue = false)
         {
-            if (!p.TryGetValue(key, out var val) || val == null || (val is string s && s.Trim().Length == 0)) return defaultValue;
+            if (!p.TryGetValue(key, out var val) || val == null) return defaultValue;
             if (val is bool b) return b;
             return bool.TryParse(val.ToString(), out bool parsed) ? parsed
                 : throw new System.ArgumentException($"{key} must be true or false, not '{val}'");
@@ -158,7 +160,8 @@ namespace UnityMcpPro
         /// <summary>Namespaces that scripts, the generated ones too, have a using for. A type outside any namespace hides theirs.</summary>
         private static readonly string[] ImportedNamespaces =
         {
-            "UnityEngine", "UnityEngine.AI", "UnityEngine.Events", "UnityEngine.UI", "UnityEngine.SceneManagement", "UnityEngine.InputSystem",
+            "UnityEngine", "UnityEngine.AI", "UnityEngine.Events", "UnityEngine.UI", "UnityEngine.SceneManagement",
+            "UnityEngine.InputSystem", "UnityEngine.InputSystem.LowLevel",
             "UnityEditor", "TMPro",
             "System", "System.Collections", "System.Collections.Generic", "System.Linq", "Unity.Burst", "Unity.Collections",
             "Unity.Entities", "Unity.Mathematics", "Unity.Transforms", "Unity.Netcode"

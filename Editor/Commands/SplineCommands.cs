@@ -572,8 +572,8 @@ namespace UnityMcpPro
             }
             float length = 0;
             for (int i = 0; i < segments; i++) length += (sampledPoints[i + 1] - sampledPoints[i]).magnitude;
-            bool closed = (sampledPoints[0] - sampledPoints[segments]).magnitude <= length * 0.0001f;
-            if (length <= 0 && segments >= 3)
+            bool closed = (bool)Member.Get(GetSplineFromContainer(container), "Closed");
+            if (length <= 0 && !closed)
                 throw new ArgumentException("The spline has no length. Nothing was made.");
             if (closed && segments < 3)
                 throw new ArgumentException("A closed spline needs segments: 3 or more. Nothing was made.");

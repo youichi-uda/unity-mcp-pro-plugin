@@ -10,9 +10,9 @@ namespace UnityMcpPro
         public static void Register(CommandRouter router)
         {
             router.Register("get_import_settings", GetImportSettings);
-            router.Register("set_texture_import", SetTextureImport);
-            router.Register("set_model_import", SetModelImport);
-            router.Register("set_audio_import", SetAudioImport);
+            router.Register("set_texture_import", p => AllOrNothing(p, SetTextureImport));
+            router.Register("set_model_import", p => AllOrNothing(p, SetModelImport));
+            router.Register("set_audio_import", p => AllOrNothing(p, SetAudioImport));
             router.Register("apply_import_preset", ApplyImportPreset);
         }
 
@@ -76,6 +76,25 @@ namespace UnityMcpPro
             }
 
             return result;
+        }
+
+        /// <summary>Otherwise the settings read before the wrong one would be applied with the next import.</summary>
+        private static object AllOrNothing(Dictionary<string, object> p, Func<Dictionary<string, object>, object> command)
+        {
+            string path = GetStringParam(p, "path");
+            var importer = string.IsNullOrEmpty(path) ? null : AssetImporter.GetAtPath(path);
+            if (importer == null) return command(p);
+
+            bool wasDirty = EditorUtility.IsDirty(importer);
+            var before = new UnityEditor.Presets.Preset(importer);
+            try { return command(p); }
+            catch
+            {
+                before.ApplyTo(importer);
+                if (!wasDirty) EditorUtility.ClearDirty(importer);
+                throw;
+            }
+            finally { UnityEngine.Object.DestroyImmediate(before); }
         }
 
         private static object SetTextureImport(Dictionary<string, object> p)

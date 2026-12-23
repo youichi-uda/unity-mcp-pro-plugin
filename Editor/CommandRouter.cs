@@ -78,13 +78,8 @@ namespace UnityMcpPro
                     return;
                 }
 
-                // Unity only starts a new undo step on mouse clicks and the like, so a run of
-                // commands would otherwise be undone all at once.
-                if (!NoUndoStep.Any(prefix => request.method.StartsWith(prefix, StringComparison.Ordinal)))
-                    Undo.IncrementCurrentGroup();
-
                 var paramDict = request.@params ?? new Dictionary<string, object>();
-                var result = Run(handler, paramDict);
+                var result = Run(request.method, handler, paramDict);
                 if (EditorApplication.isPlaying)
                     AddPlayModeWarning(request.method, paramDict, result);
                 responseJson = JsonHelper.CreateSuccessResponse(request.id, result);
@@ -103,12 +98,23 @@ namespace UnityMcpPro
             if (!_handlers.TryGetValue(method, out var handler))
                 throw new ArgumentException($"Method not found: {method}");
 
-            return Run(handler, parameters);
+            return Run(method, handler, parameters);
         }
 
-        private static object Run(Func<Dictionary<string, object>, object> handler, Dictionary<string, object> parameters)
+        private static object Run(string method, Func<Dictionary<string, object>, object> handler, Dictionary<string, object> parameters)
         {
+            // Unity only starts a new undo step on mouse clicks and the like, so a run of
+            // commands would otherwise be undone all at once.
+            bool changes = !NoUndoStep.Any(prefix => method.StartsWith(prefix, StringComparison.Ordinal));
+            if (changes) Undo.IncrementCurrentGroup();
+            int step = Undo.GetCurrentGroup();
             try { return handler(parameters); }
+            catch
+            {
+                // A command that fails halfway leaves nothing of it in the scene.
+                if (changes) Undo.RevertAllDownToGroup(step);
+                throw;
+            }
             finally { BaseCommand.KeepPrefabOverrides(); }
         }
     }
