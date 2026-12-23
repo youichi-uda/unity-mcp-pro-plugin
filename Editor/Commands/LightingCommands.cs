@@ -75,7 +75,7 @@ namespace UnityMcpPro
             string ambientColorStr = GetStringParam(p, "ambient_color");
             string fogColorStr = GetStringParam(p, "fog_color");
 
-            // Undo does not cover these, so everything is read before the first change.
+            // Everything is read before the first change.
             var mode = RenderSettings.ambientMode;
             if (!string.IsNullOrEmpty(ambientModeStr) && (!Enum.TryParse(ambientModeStr, true, out mode) || !Enum.IsDefined(typeof(AmbientMode), mode)))
                 throw new ArgumentException($"Unknown ambient_mode: {ambientModeStr}. Use {string.Join(", ", Enum.GetNames(typeof(AmbientMode)))}. Nothing was changed.");
@@ -84,6 +84,7 @@ namespace UnityMcpPro
             var fogColor = string.IsNullOrEmpty(fogColorStr) ? RenderSettings.fogColor : TypeParser.ParseColor(fogColorStr);
             float fogDensity = GetFloatParam(p, "fog_density", RenderSettings.fogDensity);
 
+            RecordRenderSettings("Set Lighting Settings");
             if (!string.IsNullOrEmpty(ambientModeStr)) RenderSettings.ambientMode = mode;
             if (!string.IsNullOrEmpty(ambientColorStr)) RenderSettings.ambientLight = ambient;
             RenderSettings.fog = fog;
@@ -99,6 +100,14 @@ namespace UnityMcpPro
             };
         }
 
+        /// <summary>The settings of the active scene. Unity gives the object only to its own windows.</summary>
+        private static void RecordRenderSettings(string action)
+        {
+            var settings = typeof(RenderSettings).GetMethod("GetRenderSettings", System.Reflection.BindingFlags.Static |
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)?.Invoke(null, null) as UnityEngine.Object;
+            if (settings != null) RecordUndo(settings, action);
+        }
+
         private static object SetSkybox(Dictionary<string, object> p)
         {
             string matPath = GetStringParam(p, "material_path");
@@ -111,6 +120,7 @@ namespace UnityMcpPro
                 var mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
                 if (mat == null)
                     throw new ArgumentException($"Material not found at: {matPath}");
+                RecordRenderSettings("Set Skybox");
                 RenderSettings.skybox = mat;
             }
             else if (!string.IsNullOrEmpty(proceduralColorStr))
@@ -133,6 +143,7 @@ namespace UnityMcpPro
                 created = AssetDatabase.GenerateUniqueAssetPath("Assets/ProceduralSkybox.mat");
                 AssetDatabase.CreateAsset(skyMat, created);
                 AssetDatabase.SaveAssets();
+                RecordRenderSettings("Set Skybox");
                 RenderSettings.skybox = skyMat;
             }
             else throw new ArgumentException("material_path or procedural_color is required");

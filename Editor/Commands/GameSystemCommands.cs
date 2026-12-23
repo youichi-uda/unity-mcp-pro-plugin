@@ -1553,7 +1553,7 @@ namespace UnityMcpPro
             else
             {
                 sb.AppendLine("    [Header(\"Input\")]");
-                sb.AppendLine($"    [SerializeField] private InputAction interactAction = new InputAction(\"Interact\", InputActionType.Button, \"{binding}\");");
+                sb.AppendLine($"    [SerializeField] private global::UnityEngine.InputSystem.InputAction interactAction = new global::UnityEngine.InputSystem.InputAction(\"Interact\", global::UnityEngine.InputSystem.InputActionType.Button, \"{binding}\");");
                 sb.AppendLine();
             }
 
@@ -1648,7 +1648,7 @@ namespace UnityMcpPro
 
             if (useNewInput)
             {
-                sb.AppendLine("    private void OnInteractPerformed(InputAction.CallbackContext context)");
+                sb.AppendLine("    private void OnInteractPerformed(global::UnityEngine.InputSystem.InputAction.CallbackContext context)");
                 sb.AppendLine("    {");
                 sb.AppendLine("        TryInteract();");
                 sb.AppendLine("    }");

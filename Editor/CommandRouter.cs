@@ -101,6 +101,14 @@ namespace UnityMcpPro
             return Run(method, handler, parameters);
         }
 
+        /// <summary>
+        /// Some clients send every argument, with null for the ones that were not given. Only a
+        /// null "value" says something: it clears the property.
+        /// </summary>
+        private static Dictionary<string, object> WithoutNulls(Dictionary<string, object> parameters)
+            => parameters.All(p => p.Value != null) ? parameters
+                : parameters.Where(p => p.Value != null || p.Key == "value").ToDictionary(p => p.Key, p => p.Value);
+
         private static object Run(string method, Func<Dictionary<string, object>, object> handler, Dictionary<string, object> parameters)
         {
             // Unity only starts a new undo step on mouse clicks and the like, so a run of
@@ -108,7 +116,7 @@ namespace UnityMcpPro
             bool changes = !NoUndoStep.Any(prefix => method.StartsWith(prefix, StringComparison.Ordinal));
             if (changes) Undo.IncrementCurrentGroup();
             int step = Undo.GetCurrentGroup();
-            try { return handler(parameters); }
+            try { return handler(WithoutNulls(parameters)); }
             catch
             {
                 // A command that fails halfway leaves nothing of it in the scene.

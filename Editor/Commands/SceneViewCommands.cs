@@ -57,19 +57,24 @@ namespace UnityMcpPro
             float size = GetFloatParam(p, "size", -1f);
             string drawMode = GetStringParam(p, "draw_mode");
 
-            GetBoolParam(p, "orthographic"); // a value that can't be read is an error before anything moves
+            // Everything is read before the view moves.
+            bool orthographic = GetBoolParam(p, "orthographic", sv.orthographic);
+            var pivot = string.IsNullOrEmpty(pivotStr) ? default : TypeParser.ParseVector3(pivotStr);
+            var euler = string.IsNullOrEmpty(rotStr) ? default : TypeParser.ParseVector3(rotStr);
+            var pos = string.IsNullOrEmpty(posStr) ? default : TypeParser.ParseVector3(posStr);
+            DrawCameraMode? mode = string.IsNullOrEmpty(drawMode) ? (DrawCameraMode?)null : ParseDrawMode(drawMode)
+                ?? throw new ArgumentException($"Unknown draw_mode: {drawMode}. Use Shaded, Wireframe, ShadedWireframe or a name of DrawCameraMode. Nothing was changed.");
 
             var changes = new List<string>();
 
             if (!string.IsNullOrEmpty(pivotStr))
             {
-                sv.pivot = TypeParser.ParseVector3(pivotStr);
+                sv.pivot = pivot;
                 changes.Add("pivot");
             }
 
             if (!string.IsNullOrEmpty(rotStr))
             {
-                var euler = TypeParser.ParseVector3(rotStr);
                 sv.rotation = Quaternion.Euler(euler);
                 changes.Add("rotation");
             }
@@ -77,7 +82,6 @@ namespace UnityMcpPro
             if (!string.IsNullOrEmpty(posStr))
             {
                 // Setting position: derive pivot from position and current rotation/size
-                var pos = TypeParser.ParseVector3(posStr);
                 sv.pivot = pos + sv.rotation * Vector3.forward * sv.cameraDistance;
                 changes.Add("position");
             }
@@ -90,13 +94,12 @@ namespace UnityMcpPro
 
             if (p.ContainsKey("orthographic"))
             {
-                sv.orthographic = GetBoolParam(p, "orthographic");
+                sv.orthographic = orthographic;
                 changes.Add("orthographic");
             }
 
             if (!string.IsNullOrEmpty(drawMode))
             {
-                var mode = ParseDrawMode(drawMode);
                 if (mode.HasValue)
                 {
                     sv.cameraMode = new SceneView.CameraMode
@@ -129,7 +132,7 @@ namespace UnityMcpPro
                 case "shadedwireframe": return DrawCameraMode.TexturedWire;
                 case "shaded": return DrawCameraMode.Textured;
                 default:
-                    if (Enum.TryParse<DrawCameraMode>(mode, true, out var parsed))
+                    if (Enum.TryParse<DrawCameraMode>(mode, true, out var parsed) && Enum.IsDefined(typeof(DrawCameraMode), parsed))
                         return parsed;
                     return null;
             }

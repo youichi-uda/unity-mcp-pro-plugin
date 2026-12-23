@@ -28,6 +28,7 @@ namespace UnityMcpPro
             string name = GetStringParam(p, "name", "GameObject");
             string type = GetStringParam(p, "type", "Empty");
             string parentPath = GetStringParam(p, "parent");
+            var parent = string.IsNullOrEmpty(parentPath) ? null : FindGameObject(parentPath).transform;
 
             GameObject go;
 
@@ -43,12 +44,9 @@ namespace UnityMcpPro
             }
 
             go.name = name;
-
-            if (!string.IsNullOrEmpty(parentPath))
-            {
-                var parent = FindGameObject(parentPath);
-                go.transform.SetParent(parent.transform, false);
-            }
+            // Right away, so that an error below takes the object away again.
+            Undo.RegisterCreatedObjectUndo(go, $"MCP: Create {name}");
+            if (parent != null) go.transform.SetParent(parent, false);
 
             // Apply initial properties
             var props = GetDictParam(p, "properties");
@@ -61,8 +59,6 @@ namespace UnityMcpPro
                 if (props.TryGetValue("scale", out var scl))
                     go.transform.localScale = TypeParser.ParseVector3(scl.ToString());
             }
-
-            Undo.RegisterCreatedObjectUndo(go, $"MCP: Create {name}");
 
             return new Dictionary<string, object>
             {
@@ -265,18 +261,11 @@ namespace UnityMcpPro
             string parentPath = GetStringParam(p, "parent");
 
             var original = FindGameObject(path);
+            var parent = string.IsNullOrEmpty(parentPath) ? original.transform.parent : FindGameObject(parentPath).transform;
             var duplicate = UnityEngine.Object.Instantiate(original);
             duplicate.name = !string.IsNullOrEmpty(newName) ? newName : original.name + " (Copy)";
 
-            if (!string.IsNullOrEmpty(parentPath))
-            {
-                var parent = FindGameObject(parentPath);
-                duplicate.transform.SetParent(parent.transform, false);
-            }
-            else if (original.transform.parent != null)
-            {
-                duplicate.transform.SetParent(original.transform.parent, false);
-            }
+            if (parent != null) duplicate.transform.SetParent(parent, false);
 
             Undo.RegisterCreatedObjectUndo(duplicate, $"MCP: Duplicate {original.name}");
 

@@ -314,8 +314,10 @@ namespace UnityMcpPro
                 throw new System.ArgumentException("category is required");
             if (string.IsNullOrEmpty(key))
                 throw new System.ArgumentException("key is required");
+            if (value == null)
+                throw new System.ArgumentException("value is required; pass an empty text to clear a name");
 
-            string strVal = value?.ToString() ?? "";
+            string strVal = value.ToString();
 
             switch (category.ToLower())
             {

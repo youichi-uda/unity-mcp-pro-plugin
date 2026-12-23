@@ -74,7 +74,7 @@ namespace UnityMcpPro
                 throw new ArgumentException("property_path is required");
             if (string.IsNullOrEmpty(componentType))
                 throw new ArgumentException("component_type is required");
-            if (!p.ContainsKey("value"))
+            if (!p.TryGetValue("value", out var given) || given == null)
                 throw new ArgumentException("value is required");
 
             var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(clipPath);

@@ -204,6 +204,18 @@ namespace UnityMcpPro.Tests
             NavigationCommands.Register(_router);
             Assert.Throws<ArgumentException>(() => Run("add_navmesh_obstacle", "game_object_path", "/McpLook", "shape", "Box", "carve", "maybe"));
             Assert.IsNull(_root.GetComponent<UnityEngine.AI.NavMeshObstacle>());
+
+            GameObjectCommands.Register(_router);
+            int before = UnityEngine.SceneManagement.SceneManager.GetActiveScene().rootCount;
+            Assert.Throws<ArgumentException>(() => Run("add_gameobject", "name", "McpOrphan", "properties", Dict("position", "bad")));
+            Assert.AreEqual(before, UnityEngine.SceneManagement.SceneManager.GetActiveScene().rootCount);
+
+            LightingCommands.Register(_router);
+            bool fog = RenderSettings.fog;
+            Assert.Throws<ArgumentException>(() => Run("set_lighting_settings", "fog_enabled", !fog, "ambient_mode", "NoSuchMode"));
+            Assert.AreEqual(fog, RenderSettings.fog);
+            Run("set_lighting_settings", "fog_enabled", null);
+            Assert.AreEqual(fog, RenderSettings.fog);
             Assert.IsNotNull(_root);
         }
 

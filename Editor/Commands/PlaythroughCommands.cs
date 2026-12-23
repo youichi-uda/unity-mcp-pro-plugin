@@ -372,7 +372,7 @@ namespace UnityMcpPro
 
                     case "press_key":
                         string key = GetStringParam(step, "key", "Space");
-                        body.AppendLine($"        yield return PressKey(Key.{keyName(key)});");
+                        body.AppendLine($"        yield return PressKey(global::UnityEngine.InputSystem.Key.{keyName(key)});");
                         keys = true;
                         break;
 
@@ -407,14 +407,10 @@ namespace UnityMcpPro
             }
             usesInput = keys || clicks;
 
+            // Full names: the project may have a class called Key or MouseState.
             var sb = new StringBuilder();
             sb.AppendLine("using System.Collections;");
             sb.AppendLine("using UnityEngine;");
-            if (usesInput)
-            {
-                sb.AppendLine("using UnityEngine.InputSystem;");
-                sb.AppendLine("using UnityEngine.InputSystem.LowLevel;");
-            }
             sb.AppendLine();
             sb.AppendLine($"public class {className} : MonoBehaviour");
             sb.AppendLine("{");
@@ -451,12 +447,12 @@ namespace UnityMcpPro
             if (keys)
             {
                 sb.AppendLine();
-                sb.AppendLine("    private IEnumerator PressKey(Key key)");
+                sb.AppendLine("    private IEnumerator PressKey(global::UnityEngine.InputSystem.Key key)");
                 sb.AppendLine("    {");
-                sb.AppendLine("        if (Keyboard.current == null) { Fail(\"no keyboard, \" + key + \" was not pressed\"); yield break; }");
-                sb.AppendLine("        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(key));");
+                sb.AppendLine("        if (global::UnityEngine.InputSystem.Keyboard.current == null) { Fail(\"no keyboard, \" + key + \" was not pressed\"); yield break; }");
+                sb.AppendLine("        global::UnityEngine.InputSystem.InputSystem.QueueStateEvent(global::UnityEngine.InputSystem.Keyboard.current, new global::UnityEngine.InputSystem.LowLevel.KeyboardState(key));");
                 sb.AppendLine("        yield return new WaitForSecondsRealtime(0.1f);");
-                sb.AppendLine("        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());");
+                sb.AppendLine("        global::UnityEngine.InputSystem.InputSystem.QueueStateEvent(global::UnityEngine.InputSystem.Keyboard.current, new global::UnityEngine.InputSystem.LowLevel.KeyboardState());");
                 sb.AppendLine("        yield return null;");
                 sb.AppendLine("    }");
             }
@@ -466,12 +462,12 @@ namespace UnityMcpPro
                 sb.AppendLine("    // Pixels of the game, from the bottom left.");
                 sb.AppendLine("    private IEnumerator Click(Vector2 at)");
                 sb.AppendLine("    {");
-                sb.AppendLine("        if (Mouse.current == null) { Fail(\"no mouse, \" + at + \" was not clicked\"); yield break; }");
-                sb.AppendLine("        InputSystem.QueueStateEvent(Mouse.current, new MouseState { position = at });");
+                sb.AppendLine("        if (global::UnityEngine.InputSystem.Mouse.current == null) { Fail(\"no mouse, \" + at + \" was not clicked\"); yield break; }");
+                sb.AppendLine("        global::UnityEngine.InputSystem.InputSystem.QueueStateEvent(global::UnityEngine.InputSystem.Mouse.current, new global::UnityEngine.InputSystem.LowLevel.MouseState { position = at });");
                 sb.AppendLine("        yield return null;");
-                sb.AppendLine("        InputSystem.QueueStateEvent(Mouse.current, new MouseState { position = at }.WithButton(MouseButton.Left));");
+                sb.AppendLine("        global::UnityEngine.InputSystem.InputSystem.QueueStateEvent(global::UnityEngine.InputSystem.Mouse.current, new global::UnityEngine.InputSystem.LowLevel.MouseState { position = at }.WithButton(global::UnityEngine.InputSystem.LowLevel.MouseButton.Left));");
                 sb.AppendLine("        yield return null;");
-                sb.AppendLine("        InputSystem.QueueStateEvent(Mouse.current, new MouseState { position = at });");
+                sb.AppendLine("        global::UnityEngine.InputSystem.InputSystem.QueueStateEvent(global::UnityEngine.InputSystem.Mouse.current, new global::UnityEngine.InputSystem.LowLevel.MouseState { position = at });");
                 sb.AppendLine("        yield return null;");
                 sb.AppendLine("    }");
             }

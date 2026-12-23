@@ -224,6 +224,22 @@ namespace UnityMcpPro
         // =================================================================
         // simulate_mouse
         // =================================================================
+        private static Action _finishClick;
+
+        /// <summary>Lets the button go in a moment, or before the next mouse action when that comes first.</summary>
+        private static void EndClickLater(Action release)
+        {
+            Action finish = null;
+            finish = () =>
+            {
+                if (_finishClick != finish) return;
+                _finishClick = null;
+                release();
+            };
+            _finishClick = finish;
+            UnityEditor.EditorApplication.delayCall += () => finish();
+        }
+
         internal static object SimulateMouse(Dictionary<string, object> p)
         {
             string action = GetStringParam(p, "action", "click");
@@ -240,6 +256,8 @@ namespace UnityMcpPro
             if (action.ToLower() == "scroll" && y == 0)
                 throw new ArgumentException("scroll needs y: 120 is one notch of the wheel, negative scrolls down. Nothing was sent.");
             if (action.ToLower() != "release") GameInput.Require();
+            // Otherwise this action would make a drag out of the click before it.
+            _finishClick?.Invoke();
 
 #if UNITY_EDITOR_WIN
             switch (action.ToLower())
@@ -257,7 +275,7 @@ namespace UnityMcpPro
                     GetMouseButtonFlags(button, out uint downFlag, out uint upFlag);
                     if (hasPlace) GameInput.MoveCursor(x, y); else GameInput.RequireCursorOverGame();
                     SendMouseButton(downFlag);
-                    UnityEditor.EditorApplication.delayCall += () => SendMouseButton(upFlag);
+                    EndClickLater(() => SendMouseButton(upFlag));
                     return Success($"Mouse {button} clicked");
 
                 case "press":
@@ -289,7 +307,6 @@ namespace UnityMcpPro
                 throw new InvalidOperationException("No mouse device found.");
 
             // A state holds everything about the mouse, so the position and the buttons have to be in each one.
-            _finishClick?.Invoke();
             var now = MouseNow(mouse);
             var place = now.position;
             if (hasPlace)
@@ -309,16 +326,7 @@ namespace UnityMcpPro
                 case "click":
                     var clickMask = GetMouseButtonMaskInputSystem(button);
                     QueueMouse(mouse, new MouseState { position = place, buttons = (ushort)(now.buttons | clickMask) });
-                    // The next mouse action ends the click first, so that it does not become a drag.
-                    Action finish = null;
-                    finish = () =>
-                    {
-                        if (_finishClick != finish) return;
-                        _finishClick = null;
-                        QueueMouse(mouse, new MouseState { position = place, buttons = (ushort)(MouseNow(mouse).buttons & ~clickMask) });
-                    };
-                    _finishClick = finish;
-                    UnityEditor.EditorApplication.delayCall += () => finish();
+                    EndClickLater(() => QueueMouse(mouse, new MouseState { position = place, buttons = (ushort)(MouseNow(mouse).buttons & ~clickMask) }));
                     return Queued($"Mouse {button} clicked");
 
                 case "press":
@@ -369,7 +377,20 @@ namespace UnityMcpPro
             else { keysToRelease.Add((vkW, scW)); keysToRelease.Add((vkS, scS)); }
 
             foreach (var (vk, scan) in keysToRelease) { SendKeyUp(vk, scan); _heldScanCodes.Remove(scan); }
-            foreach (var (vk, scan) in keysToPress) { SendKeyDown(vk, scan); _heldScanCodes.Add(scan); }
+            try
+            {
+                foreach (var (vk, scan) in keysToPress) { SendKeyDown(vk, scan); _heldScanCodes.Add(scan); }
+            }
+            catch
+            {
+                // Not one of two keys down.
+                foreach (var (vk, scan) in keysToPress)
+                {
+                    try { SendKeyUp(vk, scan); } catch (InvalidOperationException) { }
+                    _heldScanCodes.Remove(scan);
+                }
+                throw;
+            }
 
             if (duration > 0)
             {
@@ -629,7 +650,6 @@ namespace UnityMcpPro
         // What was sent, until the game has read it.
         private static MouseState? _sentMouse;
         private static bool _watchingMouse;
-        private static Action _finishClick;
 
         private static void QueueMouse(Mouse mouse, MouseState state)
         {
