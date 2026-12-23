@@ -118,6 +118,74 @@ namespace UnityMcpPro
                 "Pass overwrite: true to replace it (undo can't bring the old content back).");
         }
 
+        private static readonly HashSet<string> Keywords = new HashSet<string>((
+            "abstract as base bool break byte case catch char checked class const continue decimal default delegate do double else " +
+            "enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock " +
+            "long namespace new null object operator out override params private protected public readonly ref return sbyte sealed " +
+            "short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort " +
+            "using virtual void volatile while").Split(' '));
+
+        protected static bool IsIdentifier(string name)
+            => name != null && System.Text.RegularExpressions.Regex.IsMatch(name, @"^[\p{L}_][\p{L}\p{Nd}_]*$") && !Keywords.Contains(name);
+
+        /// <summary>
+        /// The class a generated script declares. Unity finds a component's script by its file
+        /// name, so the class has to have the same one.
+        /// </summary>
+        protected static string ClassNameOf(string scriptPath)
+        {
+            string name = System.IO.Path.GetFileNameWithoutExtension(scriptPath);
+            if (!IsIdentifier(name))
+                throw new ArgumentException($"The script's file name becomes its class name, and '{name}' can't be one. Use letters, digits and _ only.");
+            return name;
+        }
+
+        /// <summary>
+        /// Call before writing a script. A second type with the same name in the project stops
+        /// all of its scripts from compiling. Types that the files being replaced declare are fine.
+        /// </summary>
+        protected static void RefuseTakenTypeNames(IEnumerable<string> typeNames, params string[] scriptPaths)
+        {
+            string replaced = string.Join("\n", scriptPaths
+                .Select(path => System.IO.Path.Combine(Application.dataPath, "..", path))
+                .Where(System.IO.File.Exists).Select(System.IO.File.ReadAllText));
+            var names = typeNames.ToList();
+            string twice = names.GroupBy(n => n).FirstOrDefault(g => g.Count() > 1)?.Key;
+            if (twice != null)
+                throw new ArgumentException($"The script would declare '{twice}' twice; nothing was written. Use another file name or state name.");
+
+            foreach (string name in names)
+            {
+                var taken = AssemblyCompat.GetAssemblies().Select(a => a.GetType(name)).FirstOrDefault(type => type != null &&
+                    (type.IsPublic || type.Assembly.GetName().Name.StartsWith("Assembly-CSharp")));
+                if (taken == null || System.Text.RegularExpressions.Regex.IsMatch(replaced,
+                        $@"\b(class|struct|interface|enum)\s+{name}\b")) continue;
+                throw new InvalidOperationException(
+                    $"The project already has a type named '{name}' (in {taken.Assembly.GetName().Name}); nothing was written, " +
+                    "because a second one would stop every script from compiling. Use another file name in script_path, or edit the script that is there.");
+            }
+        }
+
+        /// <summary>
+        /// Renames the types in generated code: the main one to the file's name and, when that is
+        /// not the default, the helpers with it in front, so that two systems don't declare the same types.
+        /// </summary>
+        protected static Dictionary<string, string> TypeNamesFor(string scriptPath, string mainType, params string[] helpers)
+        {
+            string main = ClassNameOf(scriptPath);
+            var names = new Dictionary<string, string> { { mainType, main } };
+            foreach (string helper in helpers.Distinct())
+            {
+                bool isInterface = helper.Length > 1 && helper[0] == 'I' && char.IsUpper(helper[1]);
+                names[helper] = main == mainType ? helper : isInterface ? "I" + main + helper.Substring(1) : main + helper;
+            }
+            return names;
+        }
+
+        protected static string RenameTypes(string code, Dictionary<string, string> names)
+            => System.Text.RegularExpressions.Regex.Replace(code, @"\b[\p{L}_][\p{L}\p{Nd}_]*\b",
+                m => names.TryGetValue(m.Value, out var name) ? name : m.Value);
+
         protected static void RecordUndo(UnityEngine.Object obj, string actionName)
         {
             Undo.RecordObject(obj, $"MCP: {actionName}");

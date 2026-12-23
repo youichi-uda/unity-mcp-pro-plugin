@@ -41,7 +41,9 @@ namespace UnityMcpPro
             if (!scriptPath.EndsWith(".cs"))
                 scriptPath += ".cs";
 
-            string content = GenerateHealthSystemScript(maxHealth, hasShield, regeneration, regenRate);
+            var names = TypeNamesFor(scriptPath, "HealthSystem");
+            string content = RenameTypes(GenerateHealthSystemScript(maxHealth, hasShield, regeneration, regenRate), names);
+            RefuseTakenTypeNames(names.Values, scriptPath);
             RefuseOverwrite(p, scriptPath, content,
                 "To reuse the script on another object, use attach_script and update_component.");
             string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
@@ -325,9 +327,11 @@ namespace UnityMcpPro
                 scriptPath += ".cs";
 
             // Generate the combined script
-            string content = GenerateInventorySystemScript(maxSlots, stackable);
-            string itemDataPath = Path.Combine(Path.GetDirectoryName(scriptPath), "ItemData.cs");
-            string itemDataContent = GenerateItemDataScript(stackable);
+            var names = TypeNamesFor(scriptPath, "InventorySystem", "InventorySlot", "ItemData");
+            string content = RenameTypes(GenerateInventorySystemScript(maxSlots, stackable), names);
+            string itemDataPath = Path.Combine(Path.GetDirectoryName(scriptPath), names["ItemData"] + ".cs").Replace('\\', '/');
+            string itemDataContent = RenameTypes(GenerateItemDataScript(stackable), names);
+            RefuseTakenTypeNames(names.Values, scriptPath, itemDataPath);
             RefuseOverwrite(p, scriptPath, content);
             RefuseOverwrite(p, itemDataPath, itemDataContent,
                 "The inventory script needs its own ItemData class next to it.");
@@ -710,7 +714,9 @@ namespace UnityMcpPro
             if (!scriptPath.EndsWith(".cs"))
                 scriptPath += ".cs";
 
-            string content = GenerateSpawnSystemScript(poolSize, spawnRate, spawnArea);
+            var names = TypeNamesFor(scriptPath, "SpawnSystem", "ObjectPool");
+            string content = RenameTypes(GenerateSpawnSystemScript(poolSize, spawnRate, spawnArea), names);
+            RefuseTakenTypeNames(names.Values, scriptPath);
             RefuseOverwrite(p, scriptPath, content,
                 "To reuse the script on another object, use attach_script and update_component.");
             string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
@@ -1062,9 +1068,11 @@ namespace UnityMcpPro
             if (!scriptPath.EndsWith(".cs"))
                 scriptPath += ".cs";
 
-            string nodeScriptPath = Path.Combine(Path.GetDirectoryName(scriptPath), "DialogueNode.cs");
-            string nodeContent = GenerateDialogueNodeScript();
-            string systemContent = GenerateDialogueSystemScript();
+            var names = TypeNamesFor(scriptPath, "DialogueSystem", "DialogueNode", "DialogueChoice");
+            string nodeScriptPath = Path.Combine(Path.GetDirectoryName(scriptPath), names["DialogueNode"] + ".cs").Replace('\\', '/');
+            string nodeContent = RenameTypes(GenerateDialogueNodeScript(), names);
+            string systemContent = RenameTypes(GenerateDialogueSystemScript(), names);
+            RefuseTakenTypeNames(names.Values, scriptPath, nodeScriptPath);
             RefuseOverwrite(p, scriptPath, systemContent);
             RefuseOverwrite(p, nodeScriptPath, nodeContent,
                 "The dialogue script needs its own DialogueNode class next to it.");
@@ -1382,7 +1390,9 @@ namespace UnityMcpPro
             if (!scriptPath.EndsWith(".cs"))
                 scriptPath += ".cs";
 
-            string content = GenerateInteractionSystemScript(interactionRange, interactionKey, useNewInputSystem);
+            var names = TypeNamesFor(scriptPath, "InteractionSystem", "IInteractable");
+            string content = RenameTypes(GenerateInteractionSystemScript(interactionRange, interactionKey, useNewInputSystem), names);
+            RefuseTakenTypeNames(names.Values, scriptPath);
             RefuseOverwrite(p, scriptPath, content,
                 "To reuse the script on another object, use attach_script and update_component.");
             string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);

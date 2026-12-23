@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using UnityEditor;
 using UnityEngine;
@@ -33,11 +34,19 @@ namespace UnityMcpPro
                        "Set them on the component, or pass overwrite: true to replace the script.";
             }
 
+            string className = Path.GetFileNameWithoutExtension(scriptPath);
+            if (!File.Exists(fullPath) && HasType(className))
+                return $"The project already has a {className} class in another file. It was kept and {scriptPath} was not written, " +
+                       $"so it does not use the {values} of this call. Set them on the component.";
+
             Directory.CreateDirectory(Path.GetDirectoryName(fullPath));
             File.WriteAllText(fullPath, content);
             AssetDatabase.Refresh();
             return null;
         }
+
+        private static bool HasType(string name)
+            => AssemblyCompat.GetAssemblies().Any(a => a.GetType(name) != null);
 
         #region create_state_machine
 
@@ -60,7 +69,19 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(initialState))
                 initialState = states[0];
 
-            string content = GenerateStateMachineScript(states, initialState);
+            // Each state becomes a class, "Idle" -> IdleState.
+            foreach (string state in states)
+                if (!IsIdentifier(state.Replace(" ", "") + "State"))
+                    throw new ArgumentException($"State '{state}' can't be a class name. Use letters, digits and _ only.");
+            if (!states.Contains(initialState))
+                throw new ArgumentException($"initial_state '{initialState}' is not one of the states: {string.Join(", ", states)}");
+
+            var stateTypes = states.Select(s => s.Replace(" ", "") + "State").ToList();
+            var names = TypeNamesFor(scriptPath, "StateMachine", stateTypes.Concat(new[] { "IState", "StateMachineSetup" }).ToArray());
+            if (names.Count != stateTypes.Count + 3)
+                throw new ArgumentException("Two states have the same name, or a state is named 'I'; nothing was written");
+            string content = RenameTypes(GenerateStateMachineScript(states, initialState), names);
+            RefuseTakenTypeNames(names.Values, scriptPath);
             RefuseOverwrite(p, scriptPath, content);
             string fullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), scriptPath);
 
@@ -472,7 +493,9 @@ namespace UnityMcpPro
             if (!scriptPath.EndsWith(".cs"))
                 scriptPath += ".cs";
 
-            string content = GenerateAIAgentScript(detectionRange, fieldOfView, agentSpeed);
+            var names = TypeNamesFor(scriptPath, "AIAgent");
+            string content = RenameTypes(GenerateAIAgentScript(detectionRange, fieldOfView, agentSpeed), names);
+            RefuseTakenTypeNames(names.Values, scriptPath);
             RefuseOverwrite(p, scriptPath, content,
                 "To reuse the script on another object, use attach_script and update_component.");
 
@@ -497,7 +520,7 @@ namespace UnityMcpPro
             // Ensure WaypointPath.cs exists (AIAgent depends on it)
             string waypointScriptPath = "Assets/Scripts/AI/WaypointPath.cs";
             string waypointFullPath = Path.Combine(Application.dataPath.Replace("/Assets", ""), waypointScriptPath);
-            if (!File.Exists(waypointFullPath))
+            if (!File.Exists(waypointFullPath) && !HasType("WaypointPath"))
             {
                 string waypointDir = Path.GetDirectoryName(waypointFullPath);
                 if (!Directory.Exists(waypointDir))
