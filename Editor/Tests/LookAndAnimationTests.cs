@@ -20,6 +20,7 @@ namespace UnityMcpPro.Tests
         public void SetUp()
         {
             _router = new CommandRouter();
+            GameObjectCommands.Register(_router);
             AnimationCommands.Register(_router);
             AnimationExtendedCommands.Register(_router);
             ParticleCommands.Register(_router);
@@ -217,7 +218,6 @@ namespace UnityMcpPro.Tests
             Assert.Throws<ArgumentException>(() => Run("add_navmesh_obstacle", "game_object_path", "/McpLook", "shape", "Box", "carve", "maybe"));
             Assert.IsNull(_root.GetComponent<UnityEngine.AI.NavMeshObstacle>());
 
-            GameObjectCommands.Register(_router);
             int before = UnityEngine.SceneManagement.SceneManager.GetActiveScene().rootCount;
             Assert.Throws<ArgumentException>(() => Run("add_gameobject", "name", "McpOrphan", "properties", Dict("position", "bad")));
             Assert.AreEqual(before, UnityEngine.SceneManagement.SceneManager.GetActiveScene().rootCount);
