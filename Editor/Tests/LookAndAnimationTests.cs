@@ -199,6 +199,18 @@ namespace UnityMcpPro.Tests
         }
 
         [Test]
+        public void AddGameObject_TakesPositionInEveryForm()
+        {
+            foreach (var given in new object[] { "1,2,3", new List<object> { 1.0, 2.0, 3.0 }, Dict("x", 1.0, "y", 2.0, "z", 3.0) })
+            {
+                Run("add_gameobject", "name", "McpPlaced", "properties", Dict("position", given));
+                var go = GameObject.Find("McpPlaced");
+                try { Assert.AreEqual(new Vector3(1, 2, 3), go.transform.position); }
+                finally { UnityEngine.Object.DestroyImmediate(go); }
+            }
+        }
+
+        [Test]
         public void ACommandThatFails_LeavesNothingBehind()
         {
             NavigationCommands.Register(_router);

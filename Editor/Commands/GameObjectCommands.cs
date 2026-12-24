@@ -33,7 +33,7 @@ namespace UnityMcpPro
             // Read before the object is made, so that an error leaves nothing behind.
             var props = GetDictParam(p, "properties");
             Vector3? Read(string key) => props != null && props.TryGetValue(key, out var given) && given != null
-                ? TypeParser.ParseVector3(given.ToString()) : (Vector3?)null;
+                ? TypeParser.ParseVector3(PropertySetter.NumberText(given, "x", "y", "z")) : (Vector3?)null;
             var position = Read("position");
             var rotation = Read("rotation");
             var scale = Read("scale");

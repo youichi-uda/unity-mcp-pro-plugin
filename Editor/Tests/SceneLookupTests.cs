@@ -82,7 +82,7 @@ namespace UnityMcpPro.Tests
             PropertySetter.Set(rb, "mass", 5.0);
             Assert.AreEqual(5f, rb.mass);
             PropertySetter.Set(rb, "m_Mass", 7.0);
-            Assert.AreEqual(7f, rb.mass);
+            Assert.AreEqual(7f, rb.mass, 1e-4f); // 2022.3 reads back 6.9999995
             PropertySetter.Set(rb, "useGravity", false);
             Assert.IsFalse(rb.useGravity);
             Assert.Throws<ArgumentException>(() => PropertySetter.Set(rb, "weight", 1.0));
