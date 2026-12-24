@@ -2,6 +2,45 @@
 
 Unity MCP Pro editor plugin. The MCP server is distributed separately (itch.io).
 
+## [1.5.3] - 2026-12-24
+
+A pass over all 276 tools for answers that said "done" when it was not, and for tools that quietly replaced or removed your work. **Update the plugin and the server together.** Checked in live editors on Windows, Unity 6000.3.31f1 (URP) and 2022.3.62f3 (Built-in); what was not checked is under Known limits.
+
+### Fixed: your work could be lost
+- `create_scene` threw away unsaved changes in the open scene, and replaced an existing scene file with an empty one. `create_script`, `create_prefab`, `create_material` and about 30 other `create_*` tools replaced existing files too. They now refuse and name the file; pass `overwrite: true` to replace it.
+- `batch_execute` and `perform_undo` undid more than their own work. Each command is now its own undo step.
+- Post-processing and localization edits could go to a copy that was never saved.
+- Leaving out an argument no longer resets the current value (2D physics, Addressables groups, LOD groups and others).
+- Changes made in Play Mode are lost when you stop. The answer now says so.
+
+### Fixed: the wrong object, or no change at all
+- With several objects of the same name, tools silently used the first one. They now refuse and list the candidates, such as `/Enemies/Enemy[2]`.
+- `add_component` ignored most `properties`. `update_component` said "Updated" for object references, layer masks, arrays, vectors and enums that were not set. Values are now set, or you get an error with the valid names.
+- With two Unity projects open, commands could go to either one. The server now stays with one project and tells you when it changes.
+- `add_gameobject` takes positions as `{x, y, z}` or a list as well as `"1,2,3"`.
+- Unknown arguments are reported with the list of valid ones. Text or an empty string where a number is expected is an error instead of a silent default.
+- Cinemachine 3, Animation Rigging, Netcode, XR, Localization and Visual Scripting tools set fields that do not exist in current package versions.
+
+### Fixed: tests that did not test
+- `run_test_scenario` did not run its `action` steps. `simulate_sequence`, `wait_for_node` and `monitor_properties` froze the game while they waited, so nothing happened in it.
+- `run_playthrough` and `run_benchmark` could finish with no result and leave Play Mode running.
+- `simulate_key` and `simulate_mouse` sent real input to whatever window was in front. They now refuse unless the game is playing and, on Windows, Unity is in front.
+
+### Fixed: scripts that break the compile
+- Generated scripts could clash with a type you already have, or miss a namespace, which stopped the whole project from compiling. The generators now check first.
+- The plugin used two API calls that Unity 2021.3 and 2022.1 do not have. Both are now behind a version check. **We have not been able to test on 2021.3 or 2022.1.**
+
+### Changed: some calls that used to go through now return an error
+- `simulate_mouse` with `move` takes a position in the Game view. Pass `relative: true` to move by an offset.
+- `open_scene`, `unload_scene` and the build tools refuse while a scene they need is unsaved.
+- After a timeout or a lost connection, the error says that the command may already have run. Check before you repeat it.
+
+### Known limits
+- The fixes for Animation Rigging, Netcode, XR and ECS follow the packages' documentation. They have not been run with those packages installed.
+- Simulated keyboard and mouse input was not run in a live editor for this version. On macOS it was only compiled.
+- Undo covers scene edits, not files. Files written by a tool stay after an undo.
+- A generated script may not compile when its file name equals a field or method inside, such as `TakeDamage.cs`.
+
 ## [1.5.2] - 2026-12-18
 Run live on Unity 2022.3.62f3 (Built-in), 6000.3.31f1 (URP 17.3), 6000.6.11f1 (URP 17.6) and the Unity 7 beta 7000.0.0b2 (URP 17.7), Windows.
 

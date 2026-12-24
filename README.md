@@ -6,7 +6,7 @@ Unity editor plugin that connects AI assistants (Claude, Cursor, Windsurf, VS Co
 
 ## Features
 
-- **Full Undo/Redo** — Every AI operation goes through Unity's Undo system (Ctrl+Z)
+- **Undo/Redo** — Scene edits go through Unity's Undo system (Ctrl+Z). Files a tool writes are not undone; tools refuse to replace an existing file unless you pass `overwrite: true`
 - **Production-grade WebSocket** — Heartbeat, auto-reconnect with exponential backoff, port scanning (6605–6609)
 - **Smart Type Parsing** — Automatic conversion of strings to Vector3, Color, Quaternion, etc.
 - **Domain Reload Safe** — Survives script recompilation without losing connection state
