@@ -40,6 +40,7 @@ namespace UnityMcpPro
 
         private static readonly List<PropertyWatch> _watches = new List<PropertyWatch>();
         private static bool _updateRegistered;
+        private static bool _kept;
 
         public static void Register(CommandRouter router)
         {
@@ -47,6 +48,9 @@ namespace UnityMcpPro
             router.Register("unwatch_property", UnwatchProperty);
             router.Register("get_watch_values", GetWatchValues);
 
+            // Restart Connection registers again, and the watches are still there then.
+            if (_kept) return;
+            _kept = true;
             // Entering Play Mode reloads the scripts. The watches go on after it.
             foreach (var saved in ((JsonHelper.Parse(SessionState.GetString(WatchesKey, "[]")) as List<object>) ?? new List<object>()).OfType<Dictionary<string, object>>())
                 _watches.Add(Restore(saved));
@@ -150,9 +154,10 @@ namespace UnityMcpPro
             catch (InvalidOperationException) { } // null for now
             catch (TargetInvocationException) { }
             bool limits = p.ContainsKey("threshold_min") || p.ContainsKey("threshold_max");
-            if (limits && now != null && !IsNumber(now, out _))
-                throw new ArgumentException($"'{property}' is a {now.GetType().Name}, and a threshold needs a number, so it would never be reported. " +
-                    (now is Vector2 || now is Vector3 || now is Quaternion || now is Vector4 ? $"Watch {property}.x or {property}.y instead." : "Watch a number, or leave the threshold out."));
+            var type = now == null ? DeclaredType(comp.GetType(), property) : now.GetType();
+            if (limits && (now == null ? IsNeverNumber(type) : !IsNumber(now, out _)))
+                throw new ArgumentException($"'{property}' is a {type.Name}, and a threshold needs a number, so it would never be reported. " +
+                    (type == typeof(Vector2) || type == typeof(Vector3) || type == typeof(Quaternion) || type == typeof(Vector4) ? $"Watch {property}.x or {property}.y instead." : "Watch a number, or leave the threshold out."));
 
             // Remove existing watch with same label
             _watches.RemoveAll(w => w.Label == label);
@@ -190,6 +195,19 @@ namespace UnityMcpPro
                 { "message", $"Watching '{label}' every {interval}s" }
             };
         }
+
+        /// <summary>What the members are declared as, for a value that is not there yet. Null when that is not known.</summary>
+        private static Type DeclaredType(Type type, string path)
+        {
+            foreach (string name in path.Split('.'))
+                type = type?.GetProperty(name, BindingFlags.Public | BindingFlags.Instance)?.PropertyType
+                    ?? type?.GetField(name, BindingFlags.Public | BindingFlags.Instance)?.FieldType;
+            return type;
+        }
+
+        private static bool IsNeverNumber(Type type)
+            => type != null && (type.IsEnum || type == typeof(bool) || typeof(UnityEngine.Object).IsAssignableFrom(type) ||
+                (type.IsValueType && (type.Namespace ?? "").StartsWith("UnityEngine")));
 
         private static object UnwatchProperty(Dictionary<string, object> p)
         {
@@ -246,6 +264,8 @@ namespace UnityMcpPro
                     entry["max"] = Math.Round(w.NumericMax, 4);
                     entry["avg"] = Math.Round(w.NumericSum / w.NumericCount, 4);
                 }
+                else if ((w.ThresholdMin.HasValue || w.ThresholdMax.HasValue) && w.History.Count > 0)
+                    entry["warning"] = "No value was a number so far, so the threshold was not checked.";
 
                 if (w.Violations.Count > 0)
                 {

@@ -22,6 +22,7 @@ namespace UnityMcpPro
             router.Register("start_profiler_capture", StartProfilerCapture);
             router.Register("get_profiler_summary", GetProfilerSummary);
             // Entering Play Mode reloads the scripts while a capture runs.
+            EditorApplication.update -= AutoStop;
             if (SessionState.GetFloat(StopAtKey, 0) > 0) EditorApplication.update += AutoStop;
         }
 
@@ -42,6 +43,11 @@ namespace UnityMcpPro
         {
             SessionState.EraseFloat(StopAtKey);
             ProfilerDriver.enabled = false;
+            RestoreDeep();
+        }
+
+        private static void RestoreDeep()
+        {
             // Left on, deep profiling makes the game slow for as long as the editor runs.
             if (SessionState.GetBool(DeepKey, false)) ProfilerDriver.deepProfiling = false;
             SessionState.EraseBool(DeepKey);
@@ -370,6 +376,7 @@ namespace UnityMcpPro
                         if (!ProfilerDriver.deepProfiling) SessionState.SetBool(DeepKey, true);
                         ProfilerDriver.deepProfiling = true;
                     }
+                    else RestoreDeep(); // an earlier capture that was not stopped
                     SessionState.EraseFloat(StopAtKey);
 
                     ProfilerDriver.enabled = true;
@@ -379,8 +386,10 @@ namespace UnityMcpPro
                     {
                         { "success", true },
                         { "action", "started" },
-                        { "deep_profile", deepProfile }
+                        { "deep_profile", ProfilerDriver.deepProfiling }
                     };
+                    if (!deepProfile && ProfilerDriver.deepProfiling)
+                        result["note"] = "Deep Profile is on in the Profiler window, and it was left on.";
                     if (deepProfile && EditorApplication.isPlaying)
                         result["warning"] = "Deep profiling starts with the next script reload: call stop_scene, start the capture, then play_scene.";
 

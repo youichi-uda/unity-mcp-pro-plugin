@@ -25,12 +25,16 @@ namespace UnityMcpPro
             router.Register("run_stress_test", RunStressTest);
             router.Register("get_test_report", GetTestReport);
 
+            // Restart Connection registers again, and the lists are still filled then.
+            if (_kept) return;
+            _kept = true;
             // Play Mode reloads the scripts, and the asserts made before it are still wanted after it.
             _testResults.AddRange(((JsonHelper.Parse(SessionState.GetString(ResultsKey, "[]")) as List<object>) ?? new List<object>()).OfType<Dictionary<string, object>>());
             AssemblyReloadEvents.beforeAssemblyReload += () =>
                 SessionState.SetString(ResultsKey, JsonHelper.Serialize(_testResults.Skip(Math.Max(0, _testResults.Count - 500)).Cast<object>().ToList()));
         }
 
+        private static bool _kept;
         private const string ResultsKey = "UnityMcpPro.TestResults";
 
         private static object RunTests(Dictionary<string, object> p)

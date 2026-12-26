@@ -186,7 +186,9 @@ namespace UnityMcpPro
             roots.UnionWith(allPaths.Where(path => path.Contains("/Resources/")));
             foreach (var file in Directory.GetFiles(Path.Combine(ProjectRoot, "ProjectSettings"), "*.asset"))
                 roots.UnionWith(AssetsNamedIn(file).Where(path => !path.EndsWith(".unity")));
-            foreach (var path in allPaths.Where(path => path.StartsWith(addressables) && path.EndsWith(".asset")))
+            // The settings can be in another folder, and the groups are what names the assets.
+            var groups = AssetDatabase.FindAssets("t:AddressableAssetGroup").Select(AssetDatabase.GUIDToAssetPath).Where(path => path.StartsWith("Assets/"));
+            foreach (var path in allPaths.Where(path => path.StartsWith(addressables) && path.EndsWith(".asset")).Union(groups))
                 foreach (var entry in AssetsNamedIn(Path.Combine(ProjectRoot, path)))
                 {
                     if (AssetDatabase.IsValidFolder(entry)) roots.UnionWith(allPaths.Where(inside => inside.StartsWith(entry + "/")));
@@ -202,7 +204,8 @@ namespace UnityMcpPro
                        !path.EndsWith(".asmref") &&
                        !path.EndsWith(".rsp") &&
                        !path.EndsWith("/link.xml") &&
-                       !path.StartsWith(addressables) &&
+                       !path.StartsWith(addressables) && !path.EndsWith("/addressables_content_state.bin") &&
+                       !(path.EndsWith(".asset") && (AssetDatabase.GetMainAssetTypeAtPath(path)?.Namespace ?? "").StartsWith("UnityEditor.AddressableAssets")) &&
                        (plugin == null || plugin == "Assets/" || !path.StartsWith(plugin)) &&
                        !SpecialFolders.Any(path.Contains) &&
                        !(AssetImporter.GetAtPath(path) is PluginImporter))
@@ -228,7 +231,7 @@ namespace UnityMcpPro
             return new Dictionary<string, object>
             {
                 { "totalAssets", allAssets.Length },
-                { "usedAssets", usedAssets.Count },
+                { "usedAssets", allAssets.Length - total },
                 { "unusedAssets", unused },
                 { "unusedCount", total },
                 { "capped", total > unused.Count },
