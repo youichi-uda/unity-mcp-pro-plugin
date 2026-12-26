@@ -25,9 +25,19 @@ namespace UnityMcpPro
         private const int BUFFER_SIZE = 65536;
         private const int PROJECT_MISMATCH_CLOSE_CODE = 4001;
         private const double REJECTED_PORT_BACKOFF_SECONDS = 30.0;
+        private const double SILENT_PORT_BACKOFF_SECONDS = 10.0;
+        private const int HANDSHAKE_TIMEOUT_MS = 5000;
+        // For each piece of an answer, so a server that reads slowly still gets a large one.
+        private const int SEND_TIMEOUT_MS = 10000;
+        private const int MAX_WAITING = 64 * 1024 * 1024;
+        // A server that is only idle answers a ping, one that hangs does not.
+        private const int PING_AFTER_MS = 20000;
+        private const int MAX_UNANSWERED_PINGS = 3;
+        private const int STOP_TIMEOUT_MS = 500;
 
         private readonly CommandRouter _router;
         private readonly ConcurrentDictionary<int, Connection> _connections = new ConcurrentDictionary<int, Connection>();
+        private readonly ConcurrentDictionary<int, TcpClient> _opening = new ConcurrentDictionary<int, TcpClient>();
         private readonly ConcurrentDictionary<int, double> _rejectedUntil = new ConcurrentDictionary<int, double>();
         private readonly ConcurrentQueue<PendingAction> _mainThreadActions = new ConcurrentQueue<PendingAction>();
         // Thread-safe monotonic clock for rejection backoff (EditorApplication.timeSinceStartup is main-thread-only).
@@ -66,7 +76,24 @@ namespace UnityMcpPro
             _running = false;
             _connecting = false;
             EditorApplication.update -= Update;
-            DisconnectAll();
+
+            // What was answered just before the scripts reload still goes out, but nobody waits for a server that does not read.
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var connections = _connections.Values.ToArray();
+            foreach (var conn in connections)
+                lock (conn.Outgoing)
+                    while (conn.Connected && (conn.Outgoing.Count > 0 || conn.Writing))
+                    {
+                        int left = STOP_TIMEOUT_MS - (int)clock.ElapsedMilliseconds;
+                        if (left <= 0 || !Monitor.Wait(conn.Outgoing, left)) break;
+                    }
+            var closing = new Thread(() =>
+            {
+                foreach (var tcp in _opening.Values) try { tcp.Close(); } catch { }
+                foreach (var conn in connections) Close(conn);
+            }) { IsBackground = true, Name = "MCP-WebSocket-Close" };
+            closing.Start();
+            closing.Join(STOP_TIMEOUT_MS);
         }
 
         private void Update()
@@ -111,55 +138,24 @@ namespace UnityMcpPro
                         if (_rejectedUntil.TryGetValue(port, out var rejectedUntil) && now < rejectedUntil)
                             continue;
 
+                        if (_opening.ContainsKey(port)) continue;
+
+                        var tcp = new TcpClient();
                         try
                         {
-                            var tcp = new TcpClient();
                             tcp.Connect("127.0.0.1", port);
-
-                            if (PerformWebSocketHandshake(tcp, port))
-                            {
-                                // Remove old dead connection for this port if any
-                                if (_connections.TryRemove(port, out var old))
-                                {
-                                    old.Connected = false;
-                                    try { old.Stream?.Close(); } catch { }
-                                    try { old.Tcp?.Close(); } catch { }
-                                }
-
-                                var conn = new Connection
-                                {
-                                    Port = port,
-                                    Tcp = tcp,
-                                    Stream = tcp.GetStream(),
-                                    Connected = true
-                                };
-
-                                conn.ReceiveThread = new Thread(() => ReceiveLoop(conn))
-                                {
-                                    IsBackground = true,
-                                    Name = $"MCP-WS-Recv-{port}"
-                                };
-                                conn.ReceiveThread.Start();
-
-                                _connections[port] = conn;
-
-                                // Send hello handshake so the server can confirm we are the right project.
-                                // Server may close us with code 4001 if the project does not match.
-                                SendHello(conn);
-
-                                int p = port; // capture for closure
-                                _mainThreadActions.Enqueue(new PendingAction(() =>
-                                    Debug.Log($"[MCP] Connected to MCP server on port {p} (active connections: {ConnectionCount})")));
-                            }
-                            else
-                            {
-                                tcp.Close();
-                            }
                         }
                         catch (Exception)
                         {
                             // Port not available, skip
+                            tcp.Close();
+                            continue;
                         }
+
+                        // On its own thread: a server that accepts and then says nothing must not hold up the other ports.
+                        _opening[port] = tcp;
+                        int p = port; // capture for closure
+                        new Thread(() => Serve(tcp, p)) { IsBackground = true, Name = $"MCP-WS-Recv-{p}" }.Start();
                     }
                 }
                 finally
@@ -174,10 +170,45 @@ namespace UnityMcpPro
             thread.Start();
         }
 
+        /// <summary>Shakes hands on this port and then receives until the connection ends.</summary>
+        private void Serve(TcpClient tcp, int port)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            Connection conn = null;
+            try
+            {
+                if (PerformWebSocketHandshake(tcp, port))
+                    conn = new Connection { Port = port, Tcp = tcp, Stream = tcp.GetStream(), Connected = true };
+            }
+            catch (Exception) { }
+
+            if (conn == null || !_running)
+            {
+                if (clock.ElapsedMilliseconds >= HANDSHAKE_TIMEOUT_MS - 500)
+                    _rejectedUntil[port] = _clock.Elapsed.TotalSeconds + SILENT_PORT_BACKOFF_SECONDS;
+                tcp.Close();
+                _opening.TryRemove(port, out _);
+                return;
+            }
+
+            // Send hello handshake so the server can confirm we are the right project.
+            // Server may close us with code 4001 if the project does not match.
+            SendHello(conn);
+            _connections[port] = conn;
+            _opening.TryRemove(port, out _);
+            new Thread(() => SendLoop(conn)) { IsBackground = true, Name = $"MCP-WS-Send-{port}" }.Start();
+            _mainThreadActions.Enqueue(new PendingAction(() =>
+                Debug.Log($"[MCP] Connected to MCP server on port {port} (active connections: {ConnectionCount})")));
+            if (!_running) Close(conn); // Stop() came in between
+            ReceiveLoop(conn);
+        }
+
         private bool PerformWebSocketHandshake(TcpClient tcp, int port)
         {
             var stream = tcp.GetStream();
-            tcp.ReceiveTimeout = 5000;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            tcp.ReceiveTimeout = HANDSHAKE_TIMEOUT_MS;
+            tcp.SendTimeout = HANDSHAKE_TIMEOUT_MS;
 
             // Generate WebSocket key
             var keyBytes = new byte[16];
@@ -207,7 +238,7 @@ namespace UnityMcpPro
             while (consecutiveNewlines < 4)
             {
                 int read = stream.Read(buffer, 0, 1);
-                if (read == 0) return false;
+                if (read == 0 || clock.ElapsedMilliseconds > HANDSHAKE_TIMEOUT_MS) return false;
 
                 char c = (char)buffer[0];
                 responseBuilder.Append(c);
@@ -239,24 +270,27 @@ namespace UnityMcpPro
             return true;
         }
 
-        private void DisconnectAll()
+        /// <summary>Ends this connection only. Closing can wait for a write that hangs, so do not call it on the main thread.</summary>
+        private void Close(Connection conn)
         {
-            foreach (var kv in _connections)
+            lock (conn.Outgoing)
             {
-                var conn = kv.Value;
                 conn.Connected = false;
-                try { conn.Stream?.Close(); } catch { }
-                try { conn.Tcp?.Close(); } catch { }
+                conn.Outgoing.Clear();
+                conn.Waiting = 0;
+                Monitor.PulseAll(conn.Outgoing);
             }
-            _connections.Clear();
-        }
-
-        private void Disconnect(Connection conn)
-        {
-            conn.Connected = false;
             try { conn.Stream?.Close(); } catch { }
             try { conn.Tcp?.Close(); } catch { }
-            _connections.TryRemove(conn.Port, out _);
+            // Only this one: a newer connection can have the port by now.
+            ((ICollection<KeyValuePair<int, Connection>>)_connections).Remove(new KeyValuePair<int, Connection>(conn.Port, conn));
+        }
+
+        private void Warn(Connection conn, string why)
+        {
+            if (!_running || !conn.Connected) return;
+            _mainThreadActions.Enqueue(new PendingAction(() =>
+                Debug.LogWarning($"[MCP] The MCP server on port {conn.Port} {why}. This connection was closed; Unity connects again when the server answers.")));
         }
 
         private void ReceiveLoop(Connection conn)
@@ -271,6 +305,7 @@ namespace UnityMcpPro
                     int b0 = ReadByte(conn);
                     int b1 = ReadByte(conn);
                     if (b0 < 0 || b1 < 0) break;
+                    conn.UnansweredPings = 0;
 
                     bool fin = (b0 & 0x80) != 0;
                     int opcode = b0 & 0x0F;
@@ -347,12 +382,11 @@ namespace UnityMcpPro
                                 _mainThreadActions.Enqueue(new PendingAction(() =>
                                     Debug.Log($"[MCP] Port {p} not for this project — backing off ({reason})")));
                             }
-                            SendCloseFrame(conn);
-                            conn.Connected = false;
+                            SendCloseFrame(conn); // SendLoop closes the connection after it
                             return;
 
                         case 0x9: // Ping
-                            SendPongFrame(conn, payload);
+                            SendFrame(conn, 0xA, null, payload);
                             break;
 
                         case 0xA: // Pong
@@ -373,12 +407,13 @@ namespace UnityMcpPro
             finally
             {
                 bool wasConnected = conn.Connected;
-                conn.Connected = false;
-                _connections.TryRemove(conn.Port, out _);
+                bool closesItself;
+                lock (conn.Outgoing) closesItself = conn.Closing;
+                if (!closesItself) Close(conn);
                 if (wasConnected && _running)
                 {
                     int port = conn.Port;
-                    int remaining = ConnectionCount;
+                    int remaining = _connections.Values.Count(c => c.Connected && c != conn);
                     _mainThreadActions.Enqueue(new PendingAction(() =>
                         Debug.Log($"[MCP] Disconnected from port {port} (active connections: {remaining})")));
                 }
@@ -410,74 +445,122 @@ namespace UnityMcpPro
             return buffer;
         }
 
-        private void SendWebSocketFrame(Connection conn, byte opcode, byte[] payload)
+        /// <summary>Puts a frame in line for SendLoop. Never waits for the server, because the editor calls this on its main thread.</summary>
+        private void SendFrame(Connection conn, byte opcode, string text, byte[] payload = null)
         {
-            if (!conn.Connected || conn.Stream == null) return;
-
-            lock (conn.SendLock)
+            long size = text?.Length ?? payload?.Length ?? 0;
+            lock (conn.Outgoing)
             {
-                try
+                if (!conn.Connected || conn.Closing) return;
+                // One answer may be larger than the limit, a pile of them not.
+                if (conn.Outgoing.Count == 0 || conn.Waiting + size <= MAX_WAITING)
                 {
-                    var frame = new MemoryStream();
-                    frame.WriteByte((byte)(0x80 | opcode)); // FIN + opcode
-
-                    // Client must mask frames
-                    int len = payload?.Length ?? 0;
-                    if (len < 126)
-                        frame.WriteByte((byte)(0x80 | len));
-                    else if (len < 65536)
-                    {
-                        frame.WriteByte(0x80 | 126);
-                        frame.WriteByte((byte)(len >> 8));
-                        frame.WriteByte((byte)(len & 0xFF));
-                    }
-                    else
-                    {
-                        frame.WriteByte(0x80 | 127);
-                        long len64 = len;
-                        for (int i = 7; i >= 0; i--)
-                            frame.WriteByte((byte)((len64 >> (i * 8)) & 0xFF));
-                    }
-
-                    // Generate mask key
-                    var maskKey = new byte[4];
-                    using (var rng = RandomNumberGenerator.Create())
-                        rng.GetBytes(maskKey);
-                    frame.Write(maskKey, 0, 4);
-
-                    // Masked payload
-                    if (payload != null && payload.Length > 0)
-                    {
-                        var maskedPayload = new byte[payload.Length];
-                        for (int i = 0; i < payload.Length; i++)
-                            maskedPayload[i] = (byte)(payload[i] ^ maskKey[i % 4]);
-                        frame.Write(maskedPayload, 0, maskedPayload.Length);
-                    }
-
-                    var frameBytes = frame.ToArray();
-                    conn.Stream.Write(frameBytes, 0, frameBytes.Length);
-                    conn.Stream.Flush();
+                    conn.Outgoing.Enqueue(new Frame { Opcode = opcode, Text = text, Payload = payload, Size = size });
+                    conn.Waiting += size;
+                    conn.Closing = opcode == 0x8;
+                    Monitor.PulseAll(conn.Outgoing);
+                    return;
                 }
-                catch (Exception)
+                Warn(conn, "does not read its answers");
+                conn.Connected = false;
+            }
+            ThreadPool.QueueUserWorkItem(_ => Close(conn));
+        }
+
+        /// <summary>Writes the frames of one connection in their order. After a write that failed nothing more is sent, because the server has only a part of that frame.</summary>
+        private void SendLoop(Connection conn)
+        {
+            try
+            {
+                conn.Stream.WriteTimeout = SEND_TIMEOUT_MS;
+                while (true)
                 {
-                    conn.Connected = false;
+                    Frame frame;
+                    lock (conn.Outgoing)
+                    {
+                        conn.Writing = false;
+                        Monitor.PulseAll(conn.Outgoing);
+                        while (conn.Connected && conn.Outgoing.Count == 0)
+                        {
+                            if (Monitor.Wait(conn.Outgoing, PING_AFTER_MS) || conn.Outgoing.Count > 0) continue;
+                            if (conn.UnansweredPings >= MAX_UNANSWERED_PINGS)
+                            {
+                                Warn(conn, "does not answer");
+                                return;
+                            }
+                            conn.UnansweredPings++;
+                            conn.Outgoing.Enqueue(new Frame { Opcode = 0x9 });
+                        }
+                        if (!conn.Connected) return;
+                        frame = conn.Outgoing.Dequeue();
+                        conn.Waiting -= frame.Size;
+                        conn.Writing = true;
+                    }
+
+                    byte[] bytes = Encode(frame.Opcode, frame.Text != null ? Encoding.UTF8.GetBytes(frame.Text) : frame.Payload);
+                    for (int at = 0; at < bytes.Length; at += BUFFER_SIZE)
+                        conn.Stream.Write(bytes, at, Math.Min(BUFFER_SIZE, bytes.Length - at));
+                    if (frame.Opcode == 0x8) return;
                 }
             }
+            catch (IOException ex) when ((ex.InnerException as SocketException)?.SocketErrorCode == SocketError.TimedOut)
+            {
+                Warn(conn, "does not read its answers");
+            }
+            catch (Exception) { } // The server is gone. ReceiveLoop says so.
+            finally
+            {
+                Close(conn);
+            }
+        }
+
+        private static byte[] Encode(byte opcode, byte[] payload)
+        {
+            int len = payload?.Length ?? 0;
+            var frame = new MemoryStream(len + 14);
+            frame.WriteByte((byte)(0x80 | opcode)); // FIN + opcode
+
+            // Client must mask frames
+            if (len < 126)
+                frame.WriteByte((byte)(0x80 | len));
+            else if (len < 65536)
+            {
+                frame.WriteByte(0x80 | 126);
+                frame.WriteByte((byte)(len >> 8));
+                frame.WriteByte((byte)(len & 0xFF));
+            }
+            else
+            {
+                frame.WriteByte(0x80 | 127);
+                long len64 = len;
+                for (int i = 7; i >= 0; i--)
+                    frame.WriteByte((byte)((len64 >> (i * 8)) & 0xFF));
+            }
+
+            // Generate mask key
+            var maskKey = new byte[4];
+            using (var rng = RandomNumberGenerator.Create())
+                rng.GetBytes(maskKey);
+            frame.Write(maskKey, 0, 4);
+
+            if (len > 0)
+            {
+                var maskedPayload = new byte[len];
+                for (int i = 0; i < len; i++)
+                    maskedPayload[i] = (byte)(payload[i] ^ maskKey[i % 4]);
+                frame.Write(maskedPayload, 0, len);
+            }
+            return frame.ToArray();
         }
 
         private void SendCloseFrame(Connection conn)
         {
-            SendWebSocketFrame(conn, 0x8, new byte[] { 0x03, 0xE8 }); // 1000 normal closure
-        }
-
-        private void SendPongFrame(Connection conn, byte[] payload)
-        {
-            SendWebSocketFrame(conn, 0xA, payload);
+            SendFrame(conn, 0x8, null, new byte[] { 0x03, 0xE8 }); // 1000 normal closure
         }
 
         private void SendTextFrame(Connection conn, string text)
         {
-            SendWebSocketFrame(conn, 0x1, Encoding.UTF8.GetBytes(text));
+            SendFrame(conn, 0x1, text);
         }
 
         private void SendHello(Connection conn)
@@ -519,9 +602,22 @@ namespace UnityMcpPro
             public int Port;
             public TcpClient Tcp;
             public NetworkStream Stream;
-            public Thread ReceiveThread;
             public volatile bool Connected;
-            public readonly object SendLock = new object();
+            public volatile int UnansweredPings;
+
+            /// <summary>What SendLoop still has to write. The lock on it guards the fields below too.</summary>
+            public readonly Queue<Frame> Outgoing = new Queue<Frame>();
+            public long Waiting;
+            public bool Writing;
+            public bool Closing;
+        }
+
+        private class Frame
+        {
+            public byte Opcode;
+            public string Text;
+            public byte[] Payload;
+            public long Size;
         }
 
         /// <summary>Action to execute on the main thread</summary>

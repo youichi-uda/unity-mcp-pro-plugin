@@ -9,6 +9,11 @@ A second pass over the same problem as 1.5.3: tools that answered "success" but 
 ### Security
 - The server now refuses connections from web pages.
 
+### Fixed: the connection
+- Unity froze when an MCP server stopped reading while Unity sent it large answers, for as long as that lasted. Unity now goes on. It drops a server that takes nothing for 10 seconds or lets more than 64 MB pile up, and connects again when the server answers. Other sessions are not affected.
+- The server ends when its AI app closes. Before, it could stay behind and keep its port, and after five of them no new session could reach Unity.
+- When all ports are in use, the tools say so instead of "Unity editor is not connected", and work again once a port is free.
+
 ### Fixed: scripts that stop your project from compiling
 - Tools that generate scripts now compile the script before they write it. If it has an error of its own, nothing is written and you get the compiler message. This covers names such as `TakeDamage.cs` with a `TakeDamage` method inside, window titles such as `2D Tool`, and labels with quotes.
 - Below an assembly definition that check uses the references of that assembly. Before, a script without a needed reference (the Input System, or the engine with **No Engine References**) was written anyway.
@@ -76,6 +81,8 @@ A second pass over the same problem as 1.5.3: tools that answered "success" but 
 - HDRP, and packing a sprite atlas on Unity 2022.3, were not checked in this version.
 - Simulated keyboard and mouse input was not run in a live editor for this version, and it was not run on macOS or Linux.
 - We could not test Unity 2021.3 and 2022.1.
+- Servers of 1.5.3 or older that are still running when you update keep their ports. Restart the computer once after the update.
+- Unity 2022.3 can stop compiling when a script file changes while it compiles, for example when you save in your code editor at that moment. The Console then repeats `TaskCanceledException`. Restart Unity; your files are kept. Tools of this plugin now wait, so they no longer cause it.
 - Undo covers scene edits, not files. Files written by a tool stay after an undo.
 
 ## [1.5.3] - 2026-12-24
