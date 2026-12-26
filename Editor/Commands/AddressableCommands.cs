@@ -196,6 +196,7 @@ namespace UnityMcpPro
                 {
                     foreach (var g in groups)
                     {
+                        if (g as UnityEngine.Object == null) continue;
                         var gNameProp = _groupType.GetProperty("Name", BindingFlags.Public | BindingFlags.Instance);
                         if (gNameProp?.GetValue(g)?.ToString() == groupName)
                         {
@@ -325,7 +326,8 @@ namespace UnityMcpPro
             {
                 foreach (var group in groups)
                 {
-                    if (group == null) continue;
+                    // The file of a group can be gone while the settings still name it.
+                    if (group as UnityEngine.Object == null) continue;
 
                     var gNameProp = _groupType.GetProperty("Name", BindingFlags.Public | BindingFlags.Instance);
                     var entriesProp = _groupType.GetProperty("entries", BindingFlags.Public | BindingFlags.Instance);
@@ -404,7 +406,8 @@ namespace UnityMcpPro
             {
                 foreach (var group in groups)
                 {
-                    if (group == null) continue;
+                    // The file of a group can be gone while the settings still name it.
+                    if (group as UnityEngine.Object == null) continue;
 
                     var gNameProp = _groupType.GetProperty("Name", BindingFlags.Public | BindingFlags.Instance);
                     string gName = gNameProp?.GetValue(group)?.ToString() ?? "Unknown";

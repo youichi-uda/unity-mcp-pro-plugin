@@ -19,8 +19,12 @@ namespace UnityMcpPro
             router.Register("search_packages", SearchPackages);
             router.Register("list_asset_store_cache", ListAssetStoreCache);
             router.Register("import_unitypackage", ImportUnityPackage);
-            AssetDatabase.importPackageFailed += (name, error) => Debug.LogError($"[MCP] The import of {name} failed: {error}");
+            // Register runs again with every Restart Connection.
+            AssetDatabase.importPackageFailed -= LogFailedImport;
+            AssetDatabase.importPackageFailed += LogFailedImport;
         }
+
+        private static void LogFailedImport(string name, string error) => Debug.LogError($"[MCP] The import of {name} failed: {error}");
 
         /// <summary>
         /// Goes through the files of a .unitypackage (a gzipped tar with guid/pathname and guid/asset).

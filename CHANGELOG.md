@@ -15,6 +15,8 @@ A second pass over the same problem as 1.5.3: tools that answered "success" but 
 - The character, FPS, TPS and platformer controllers, `create_network_behaviour` and the ECS system and authoring tools refuse a class name that the project already has.
 - `create_custom_inspector` lists the fields that Unity really saves, those behind `[field: SerializeField]` properties too, and refuses a list of lists. `create_editor_window` draws `enum_field`, and `create_scriptable_wizard` writes default values that fit the type. `create_property_drawer` with `multi_line` shows only the `fields` you ask for.
 - Editor scripts below an assembly definition of the game give a warning, also in a folder named Editor: they stop the build.
+- Unity 2022.3 could hang when several scripts were created one after the other. A new script now waits until Unity has finished compiling; the answer says so.
+- `create_custom_inspector`, `create_editor_window`, `create_property_drawer` and `create_scriptable_wizard` put the script in `Assets` when `script_path` lacks it. Before, it was written next to the `Assets` folder, where Unity never sees it.
 - On systems that write numbers as `0,5`, tools read `0.025` as something else and generated code that did not compile.
 
 ### Fixed: generated gameplay scripts
@@ -44,7 +46,7 @@ A second pass over the same problem as 1.5.3: tools that answered "success" but 
 - `import_unitypackage` refuses damaged packages and names the files and import settings it replaces. Its answer says that the import has started, because Unity finishes it later.
 - `search_in_files` accepts extensions with or without a dot, and says which files it could not read.
 - Texture, draw call, mesh and unused asset checks found too little or named the wrong things. Addressables count as used wherever their settings are. Profiler tools report batches, and deep profiling is switched off again after a recording.
-- Addressables: new groups are included in the build, and `analyze_addressables` finds what is packed into several bundles. Localization: `create_string_table` makes one table for each locale.
+- Addressables: `get_addressable_info` and `analyze_addressables` work when the file of a group is gone. New groups are included in the build, and `analyze_addressables` finds what is packed into several bundles. Localization: `create_string_table` makes one table for each locale.
 - `get_network_info` no longer takes your own `NetworkManager` class for Netcode. `add_xr_interactable` warns when a socket has only solid colliders.
 - Visual Scripting: `node_id` can be used in `connect_script_nodes`.
 
