@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEngine;
@@ -596,8 +597,12 @@ namespace UnityMcpPro
                     if (AssetDatabase.LoadAssetAtPath<SceneAsset>(scenePath) == null)
                         throw new ArgumentException($"Scene not found: {scenePath}");
                     ThrowIfPlaying("analyze_scene_complexity with a scene that is not open");
-                    // Read beside the open scenes, which stay as they are.
-                    scene = UnityEditor.SceneManagement.EditorSceneManager.OpenPreviewScene(scenePath);
+                    // Read beside the open scenes, which stay as they are. Not public before Unity 6.
+                    var open = typeof(UnityEditor.SceneManagement.EditorSceneManager).GetMethod("OpenPreviewScene",
+                        BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(string) }, null);
+                    if (open == null)
+                        throw new InvalidOperationException($"This Unity version can't read a scene that is not open. Call open_scene with {scenePath} first.");
+                    scene = (Scene)open.Invoke(null, new object[] { scenePath });
                     preview = true;
                 }
             }
