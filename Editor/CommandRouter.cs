@@ -116,6 +116,10 @@ namespace UnityMcpPro
             bool changes = !NoUndoStep.Any(prefix => method.StartsWith(prefix, StringComparison.Ordinal));
             if (changes) Undo.IncrementCurrentGroup();
             int step = Undo.GetCurrentGroup();
+            // Where the system writes 0,5, a "0.5" would be read as 5 and generated code would not compile.
+            var thread = System.Threading.Thread.CurrentThread;
+            var culture = thread.CurrentCulture;
+            thread.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
             try { return handler(WithoutNulls(parameters)); }
             catch
             {
@@ -123,7 +127,11 @@ namespace UnityMcpPro
                 if (changes) Undo.RevertAllDownToGroup(step);
                 throw;
             }
-            finally { BaseCommand.KeepPrefabOverrides(); }
+            finally
+            {
+                thread.CurrentCulture = culture;
+                BaseCommand.KeepPrefabOverrides();
+            }
         }
     }
 }
