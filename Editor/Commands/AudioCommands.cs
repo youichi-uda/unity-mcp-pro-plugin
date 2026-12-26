@@ -1,5 +1,7 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Audio;
@@ -128,11 +130,48 @@ namespace UnityMcpPro
             if (mixer == null)
                 throw new ArgumentException($"AudioMixer not found at: {mixerPath}");
 
+            if (!EditorApplication.isPlaying)
+            {
+                // SetFloat only works on the running mixer. What the game starts with is in the snapshot.
+                SetSnapshotValue(mixer, parameter, value);
+                return Success($"Set {parameter} to {value} on {mixer.name}, in its start snapshot '{StartSnapshot(mixer).name}'");
+            }
+
             bool set = mixer.SetFloat(parameter, value);
             if (!set)
                 throw new ArgumentException($"Parameter '{parameter}' not found or not exposed on mixer");
 
-            return Success($"Set {parameter} to {value} on {mixer.name}");
+            return Success($"Set {parameter} to {value} on {mixer.name} until Play Mode ends. To keep it, call this again after stop_scene.");
+        }
+
+        private static AudioMixerSnapshot StartSnapshot(AudioMixer mixer) => Member.Get(mixer, "startSnapshot") as AudioMixerSnapshot;
+
+        private static void SetSnapshotValue(AudioMixer mixer, string parameter, float value)
+        {
+            var snapshot = StartSnapshot(mixer);
+            var exposed = Member.Get(mixer, "exposedParameters") as IEnumerable;
+            if (snapshot == null || exposed == null)
+                throw new InvalidOperationException("This version of Unity is not supported for saving a mixer value. Set it in Play Mode, or in the Audio Mixer window.");
+
+            var names = new List<string>();
+            foreach (var entry in exposed)
+            {
+                string name = (string)Member.Get(entry, "name");
+                names.Add(name);
+                if (name != parameter) continue;
+                var guid = Member.Get(entry, "guid");
+                var setValue = snapshot.GetType().GetMethod("SetValue", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { guid.GetType(), typeof(float) }, null);
+                if (setValue == null)
+                    throw new InvalidOperationException("This version of Unity is not supported for saving a mixer value. Set it in Play Mode, or in the Audio Mixer window.");
+                RecordUndo(snapshot, "Set Audio Mixer Parameter");
+                setValue.Invoke(snapshot, new[] { guid, value });
+                EditorUtility.SetDirty(snapshot);
+                EditorUtility.SetDirty(mixer);
+                AssetDatabase.SaveAssets();
+                return;
+            }
+            throw new ArgumentException($"Parameter '{parameter}' not found or not exposed on mixer. " +
+                (names.Count > 0 ? $"Exposed: {string.Join(", ", names)}." : "It exposes none: right-click a value in the Audio Mixer window and choose Expose."));
         }
 
         private static object AddAudioListener(Dictionary<string, object> p)
