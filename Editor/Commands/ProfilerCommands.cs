@@ -21,6 +21,30 @@ namespace UnityMcpPro
             router.Register("get_profiler_frame", GetProfilerFrame);
             router.Register("start_profiler_capture", StartProfilerCapture);
             router.Register("get_profiler_summary", GetProfilerSummary);
+            // Entering Play Mode reloads the scripts while a capture runs.
+            if (SessionState.GetFloat(StopAtKey, 0) > 0) EditorApplication.update += AutoStop;
+        }
+
+        private const string StopAtKey = "UnityMcpPro.ProfilerStopAt";
+        private const string DeepKey = "UnityMcpPro.ProfilerDeepWasOff";
+
+        private static void AutoStop()
+        {
+            float stopAt = SessionState.GetFloat(StopAtKey, 0);
+            if (stopAt > 0 && EditorApplication.timeSinceStartup < stopAt) return;
+            EditorApplication.update -= AutoStop;
+            if (stopAt <= 0) return;
+            EndCapture();
+            Debug.Log($"[MCP] Profiler auto-stopped. Captured frames: {ProfilerDriver.lastFrameIndex - ProfilerDriver.firstFrameIndex + 1}");
+        }
+
+        private static void EndCapture()
+        {
+            SessionState.EraseFloat(StopAtKey);
+            ProfilerDriver.enabled = false;
+            // Left on, deep profiling makes the game slow for as long as the editor runs.
+            if (SessionState.GetBool(DeepKey, false)) ProfilerDriver.deepProfiling = false;
+            SessionState.EraseBool(DeepKey);
         }
 
         // ───────────────────── helpers ─────────────────────
@@ -73,7 +97,7 @@ namespace UnityMcpPro
             };
 
             // Frame data (only available when profiler has captured frames)
-            if (profilerEnabled)
+            if (profilerEnabled || GetLatestFrameIndex() >= 0)
             {
                 int lastFrame = GetLatestFrameIndex();
                 int firstFrame = ProfilerDriver.firstFrameIndex;
@@ -81,7 +105,7 @@ namespace UnityMcpPro
                 {
                     { "first", firstFrame },
                     { "last", lastFrame },
-                    { "count", lastFrame - firstFrame + 1 }
+                    { "count", lastFrame >= 0 ? lastFrame - firstFrame + 1 : 0 }
                 };
 
                 // Try to get current frame timing
@@ -101,6 +125,7 @@ namespace UnityMcpPro
                                     { "cpu_time_ms", Math.Round(cpuMs, 2) },
                                     { "fps", Math.Round(fps, 1) }
                                 };
+                                result["rendering"] = GetRenderingFrameData(lastFrame);
                             }
                         }
                     }
@@ -125,7 +150,7 @@ namespace UnityMcpPro
             int frameIndex = GetIntParam(p, "frame_index", -1);
             string category = GetStringParam(p, "category", "CPU");
 
-            if (!ProfilerDriver.enabled)
+            if (!ProfilerDriver.enabled && ProfilerDriver.lastFrameIndex < 0)
                 throw new InvalidOperationException(
                     "Profiler is not enabled. Use start_profiler_capture to start recording first.");
 
@@ -264,7 +289,8 @@ namespace UnityMcpPro
                 { "total_reserved", FormatBytes(totalReserved) },
                 { "mono_heap", FormatBytes(monoHeap) },
                 { "mono_used", FormatBytes(monoUsed) },
-                { "gfx_driver", FormatBytes(Profiler.GetAllocatedMemoryForGraphicsDriver()) }
+                { "gfx_driver", FormatBytes(Profiler.GetAllocatedMemoryForGraphicsDriver()) },
+                { "note", $"These are the values of this moment, not those of frame {frameIndex}: Unity gives scripts no memory values of past frames" }
             };
         }
 
@@ -341,8 +367,10 @@ namespace UnityMcpPro
                     if (deepProfile)
                     {
                         // Deep profiling must be set before enabling the profiler
+                        if (!ProfilerDriver.deepProfiling) SessionState.SetBool(DeepKey, true);
                         ProfilerDriver.deepProfiling = true;
                     }
+                    SessionState.EraseFloat(StopAtKey);
 
                     ProfilerDriver.enabled = true;
                     ProfilerDriver.ClearAllFrames();
@@ -353,24 +381,15 @@ namespace UnityMcpPro
                         { "action", "started" },
                         { "deep_profile", deepProfile }
                     };
+                    if (deepProfile && EditorApplication.isPlaying)
+                        result["warning"] = "Deep profiling starts with the next script reload: call stop_scene, start the capture, then play_scene.";
 
                     if (duration > 0)
                     {
                         result["auto_stop_seconds"] = duration;
-                        // Schedule auto-stop via EditorApplication.delayCall
-                        float stopTime = (float)EditorApplication.timeSinceStartup + duration;
-                        EditorApplication.CallbackFunction autoStop = null;
-                        autoStop = () =>
-                        {
-                            if (EditorApplication.timeSinceStartup >= stopTime)
-                            {
-                                ProfilerDriver.enabled = false;
-                                EditorApplication.update -= autoStop;
-                                Debug.Log($"[MCP] Profiler auto-stopped after {duration} seconds. " +
-                                          $"Captured frames: {ProfilerDriver.lastFrameIndex - ProfilerDriver.firstFrameIndex + 1}");
-                            }
-                        };
-                        EditorApplication.update += autoStop;
+                        SessionState.SetFloat(StopAtKey, (float)EditorApplication.timeSinceStartup + duration);
+                        EditorApplication.update -= AutoStop;
+                        EditorApplication.update += AutoStop;
                     }
 
                     return result;
@@ -379,7 +398,7 @@ namespace UnityMcpPro
                 case "stop":
                 {
                     bool wasEnabled = ProfilerDriver.enabled;
-                    ProfilerDriver.enabled = false;
+                    EndCapture();
 
                     int firstFrame = ProfilerDriver.firstFrameIndex;
                     int lastFrame = ProfilerDriver.lastFrameIndex;
