@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using UnityEditor;
 using UnityEngine;
@@ -56,22 +57,22 @@ namespace UnityMcpPro
         /// </summary>
         public static List<object> GetRecentConsoleErrors(int maxLines = 20)
         {
-            var errors = new List<object>();
-            int startIndex = Math.Max(0, _capturedLogs.Count - maxLines);
-            for (int i = startIndex; i < _capturedLogs.Count; i++)
+            // A command that was refused is not an error of the project.
+            return Last(maxLines, e => (e.type == LogType.Error || e.type == LogType.Exception) &&
+                !e.message.StartsWith("[MCP] Command error", StringComparison.Ordinal));
+        }
+
+        /// <summary>The last matching entries. Filtered first: an error may have a lot of log lines after it.</summary>
+        private static List<object> Last(int count, Func<LogEntry, bool> matches)
+        {
+            var found = _capturedLogs.Where(matches).ToList();
+            return found.Skip(Math.Max(0, found.Count - count)).Select(entry => (object)new Dictionary<string, object>
             {
-                var entry = _capturedLogs[i];
-                if (entry.type != LogType.Error && entry.type != LogType.Exception)
-                    continue;
-                errors.Add(new Dictionary<string, object>
-                {
-                    { "message", entry.message },
-                    { "type", entry.type.ToString().ToLower() },
-                    { "stackTrace", entry.stackTrace },
-                    { "timestamp", entry.timestamp }
-                });
-            }
-            return errors;
+                { "message", entry.message },
+                { "type", entry.type.ToString().ToLower() },
+                { "stackTrace", entry.stackTrace },
+                { "timestamp", entry.timestamp }
+            }).ToList();
         }
 
         private static object GetConsoleLogs(Dictionary<string, object> p)
@@ -79,32 +80,10 @@ namespace UnityMcpPro
             string typeFilter = GetStringParam(p, "type", "all");
             int maxLines = GetIntParam(p, "max_lines", 50);
 
-            var logs = new List<object>();
-            int startIndex = Math.Max(0, _capturedLogs.Count - maxLines);
-
-            for (int i = startIndex; i < _capturedLogs.Count; i++)
-            {
-                var entry = _capturedLogs[i];
-                string entryType = entry.type.ToString().ToLower();
-
-                if (typeFilter != "all")
-                {
-                    if (typeFilter == "error" && entry.type != LogType.Error && entry.type != LogType.Exception)
-                        continue;
-                    if (typeFilter == "warning" && entry.type != LogType.Warning)
-                        continue;
-                    if (typeFilter == "log" && entry.type != LogType.Log)
-                        continue;
-                }
-
-                logs.Add(new Dictionary<string, object>
-                {
-                    { "message", entry.message },
-                    { "type", entryType },
-                    { "stackTrace", entry.stackTrace },
-                    { "timestamp", entry.timestamp }
-                });
-            }
+            var logs = Last(maxLines, e =>
+                typeFilter == "error" ? e.type == LogType.Error || e.type == LogType.Exception :
+                typeFilter == "warning" ? e.type == LogType.Warning :
+                typeFilter != "log" || e.type == LogType.Log);
 
             return new Dictionary<string, object>
             {
