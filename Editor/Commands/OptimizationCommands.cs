@@ -89,41 +89,19 @@ namespace UnityMcpPro
             }
 
             // Identify materials used on many non-static objects (good batching candidates)
-            foreach (var root in rootObjects)
-            {
-                var renderersByMat = new Dictionary<Material, List<string>>();
-                var writer = new SceneLookup.PathWriter();
-                foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+            var writer = new SceneLookup.PathWriter();
+            var byMaterial = rootObjects.SelectMany(root => root.GetComponentsInChildren<MeshRenderer>(true))
+                .Where(r => r.enabled && !HasStaticFlag(r.gameObject, StaticEditorFlags.BatchingStatic))
+                .SelectMany(r => r.sharedMaterials.Where(m => m != null).Distinct().Select(m => (material: m, renderer: r)))
+                .GroupBy(x => x.material).Where(g => g.Count() >= 3).OrderByDescending(g => g.Count());
+            foreach (var group in byMaterial)
+                batchingSuggestions.Add(new Dictionary<string, object>
                 {
-                    if (!renderer.enabled) continue;
-                    bool isStatic = HasStaticFlag(
-                        renderer.gameObject, StaticEditorFlags.BatchingStatic);
-                    if (isStatic) continue;
-
-                    foreach (var mat in renderer.sharedMaterials)
-                    {
-                        if (mat == null) continue;
-                        if (!renderersByMat.ContainsKey(mat))
-                            renderersByMat[mat] = new List<string>();
-                        if (renderersByMat[mat].Count < 5)
-                            renderersByMat[mat].Add(GetGameObjectPath(renderer.gameObject, writer));
-                    }
-                }
-
-                foreach (var kvp in renderersByMat)
-                {
-                    if (kvp.Value.Count >= 3)
-                    {
-                        batchingSuggestions.Add(new Dictionary<string, object>
-                        {
-                            { "material", kvp.Key.name },
-                            { "nonStaticCount", kvp.Value.Count },
-                            { "suggestion", "Mark these objects as Batching Static to reduce draw calls" },
-                            { "sampleObjects", kvp.Value }
-                        });
-                    }
-                }
-            }
+                    { "material", group.Key.name },
+                    { "nonStaticCount", group.Count() },
+                    { "suggestion", "Mark those of these objects that never move as Batching Static to reduce draw calls" },
+                    { "sampleObjects", group.Take(5).Select(x => GetGameObjectPath(x.renderer.gameObject, writer)).ToList() }
+                });
 
             // Top materials by usage
             var topMaterials = materialUsage.OrderByDescending(x => x.Value).Take(10)
@@ -313,7 +291,9 @@ namespace UnityMcpPro
 
                 // Get platform-specific settings for compression check
                 var defaultSettings = importer.GetDefaultPlatformTextureSettings();
-                bool isUncompressed = defaultSettings.format == TextureImporterFormat.RGBA32 ||
+                bool isUncompressed = (defaultSettings.format == TextureImporterFormat.Automatic &&
+                                          defaultSettings.textureCompression == TextureImporterCompression.Uncompressed) ||
+                                      defaultSettings.format == TextureImporterFormat.RGBA32 ||
                                       defaultSettings.format == TextureImporterFormat.RGB24 ||
                                       defaultSettings.format == TextureImporterFormat.ARGB32;
 
@@ -376,25 +356,15 @@ namespace UnityMcpPro
             int totalVertices = 0;
             int totalTriangles = 0;
 
-            if (!string.IsNullOrEmpty(specificPath))
+            // A model file can have many meshes in it.
+            var paths = !string.IsNullOrEmpty(specificPath) ? new[] { specificPath }
+                : AssetDatabase.FindAssets("t:Mesh", new[] { "Assets" }).Select(AssetDatabase.GUIDToAssetPath).Distinct().ToArray();
+            var found = paths.SelectMany(path => AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Select(mesh => (path, mesh))).ToList();
+            if (found.Count == 0 && !string.IsNullOrEmpty(specificPath))
+                throw new ArgumentException($"Mesh not found at: {specificPath}");
             {
-                var mesh = AssetDatabase.LoadAssetAtPath<Mesh>(specificPath);
-                if (mesh == null)
-                    throw new ArgumentException($"Mesh not found at: {specificPath}");
-
-                var info = AnalyzeSingleMesh(specificPath, mesh);
-                meshInfos.Add(info);
-                totalVertices += mesh.vertexCount;
-                totalTriangles += mesh.triangles.Length / 3;
-            }
-            else
-            {
-                string[] guids = AssetDatabase.FindAssets("t:Mesh", new[] { "Assets" });
-                foreach (var guid in guids)
+                foreach (var (path, mesh) in found)
                 {
-                    string path = AssetDatabase.GUIDToAssetPath(guid);
-                    var mesh = AssetDatabase.LoadAssetAtPath<Mesh>(path);
-                    if (mesh == null) continue;
 
                     totalVertices += mesh.vertexCount;
                     totalTriangles += mesh.triangles.Length / 3;
@@ -416,6 +386,7 @@ namespace UnityMcpPro
                         issues.Add(new Dictionary<string, object>
                         {
                             { "path", path },
+                            { "name", mesh.name },
                             { "vertices", mesh.vertexCount },
                             { "issues", meshIssues }
                         });
