@@ -75,6 +75,9 @@ namespace UnityMcpPro
 
             EnsurePackageAvailable();
 
+            if (FindStringTableCollection(name) != null)
+                throw new ArgumentException($"A string table '{name}' exists already; nothing was changed. add_locale_entry adds texts to it.");
+
             // Ensure locales exist
             var createdLocales = new List<string>();
             foreach (var localeCode in locales)
@@ -86,8 +89,9 @@ namespace UnityMcpPro
             // Create StringTableCollection
             // Use LocalizationEditorSettings.CreateStringTableCollection(name, assetPath, locales)
             var createMethod = _localizationEditorSettingsType.GetMethods(BindingFlags.Public | BindingFlags.Static)
-                .FirstOrDefault(m => m.Name == "CreateStringTableCollection" &&
-                    m.GetParameters().Length >= 2);
+                .Where(m => m.Name == "CreateStringTableCollection" && m.GetParameters().Length >= 2)
+                // The one with 2 arguments makes a table for every locale of the project.
+                .OrderByDescending(m => m.GetParameters().Length == 3).FirstOrDefault();
 
             if (createMethod != null)
             {
@@ -111,6 +115,9 @@ namespace UnityMcpPro
                         collection = createMethod.Invoke(null, new object[] { name, savePath });
                     }
 
+                    if (collection == null)
+                        throw new InvalidOperationException($"Unity made no string table '{name}' (see the console)");
+                    createdLocales = GetStringTables(collection).Select(t => t.Key).ToList();
                     AssetDatabase.SaveAssets();
 
                     return new Dictionary<string, object>

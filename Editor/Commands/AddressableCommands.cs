@@ -82,6 +82,17 @@ namespace UnityMcpPro
 
             var settings = GetSettings();
 
+            // Unity would make a second one with another name ("Enemies1").
+            var groups = _settingsType.GetProperty("groups", BindingFlags.Public | BindingFlags.Instance)?.GetValue(settings) as System.Collections.IEnumerable;
+            if (groups != null && groups.Cast<object>().Any(g => g as UnityEngine.Object != null && Member.Get(g, "Name") as string == name))
+                return new Dictionary<string, object>
+                {
+                    { "success", true },
+                    { "groupName", name },
+                    { "created", false },
+                    { "message", $"The group '{name}' exists already; it was left as it is" }
+                };
+
             // CreateGroup(string name, bool setAsDefaultGroup, bool readOnly, bool postEvent, List<AddressableAssetGroupSchema> schemas, params Type[] types)
             var createGroupMethod = _settingsType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
                 .FirstOrDefault(m => m.Name == "CreateGroup" && m.GetParameters().Length >= 3);
@@ -95,6 +106,13 @@ namespace UnityMcpPro
             {
                 schemaTypes.Add(_bundledSchemaType);
             }
+            else if (schema == "PlayerData")
+            {
+                schemaTypes.Add(_settingsType.Assembly.GetType("UnityEditor.AddressableAssets.Settings.GroupSchemas.PlayerDataGroupSchema")
+                    ?? throw new InvalidOperationException("This version of Addressables has no PlayerData schema; nothing was created"));
+            }
+            else
+                throw new ArgumentException($"Unknown schema: {schema}. Use PackedAssets or PlayerData. Nothing was created.");
 
             object group;
             try
@@ -108,10 +126,9 @@ namespace UnityMcpPro
 
                 group = createGroupMethod.Invoke(settings, new object[] { name, false, false, true, schemaList, typeArray });
             }
-            catch
+            catch (TargetInvocationException ex)
             {
-                // Fallback: simpler overload
-                group = createGroupMethod.Invoke(settings, new object[] { name, false, false, true, null, new Type[0] });
+                throw new InvalidOperationException($"Addressables could not create the group: {ex.InnerException?.Message ?? ex.Message}");
             }
 
             if (group == null)
@@ -120,13 +137,19 @@ namespace UnityMcpPro
             EditorUtility.SetDirty(settings as UnityEngine.Object);
             AssetDatabase.SaveAssets();
 
-            return new Dictionary<string, object>
+            // Unity replaces characters that a file name can't have.
+            string made = Member.Get(group, "Name") as string ?? name;
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
-                { "groupName", name },
+                { "groupName", made },
+                { "created", true },
                 { "schema", schema },
-                { "message", $"Addressable group '{name}' created with {schema} schema" }
+                { "message", $"Addressable group '{made}' created with {schema} schema" }
             };
+            if (schema == "PlayerData")
+                result["warning"] = "A PlayerData group is for what the player build contains. Assets added to it are not packed into bundles; use PackedAssets for those.";
+            return result;
         }
 
         private static object SetAddressableAddress(Dictionary<string, object> p)
@@ -375,6 +398,7 @@ namespace UnityMcpPro
             var issues = new List<object>();
             var allEntries = new Dictionary<string, List<string>>(); // guid -> group names
             int totalEntries = 0;
+            var usedByGroups = new Dictionary<string, HashSet<string>>(); // dependency -> groups that need it
 
             if (groups != null)
             {
@@ -390,7 +414,7 @@ namespace UnityMcpPro
 
                     if (entries == null) continue;
 
-                    int groupSize = 0;
+                    long groupSize = 0;
                     foreach (var entry in entries)
                     {
                         if (entry == null) continue;
@@ -409,11 +433,15 @@ namespace UnityMcpPro
                             allEntries[guid].Add(gName);
                         }
 
-                        // Check for missing asset
-                        if (!string.IsNullOrEmpty(assetPath))
+                        // "Resources" and "EditorSceneList" are entries of Unity's own, without an asset
+                        if (guid.Length != 32) continue;
+
+                        string onDisk = string.IsNullOrEmpty(assetPath) ? null : System.IO.Path.Combine(ProjectRoot, assetPath);
+                        bool missing = onDisk == null || (assetPath.StartsWith("Assets/") && !System.IO.File.Exists(onDisk) && !System.IO.Directory.Exists(onDisk));
+                        // The path of a deleted asset is empty; its address is what is left.
+                        string label = string.IsNullOrEmpty(assetPath) ? Member.Get(entry, "address") as string : assetPath;
                         {
-                            string fullGuid = AssetDatabase.AssetPathToGUID(assetPath);
-                            if (string.IsNullOrEmpty(fullGuid))
+                            if (missing)
                             {
                                 issues.Add(new Dictionary<string, object>
                                 {
@@ -421,18 +449,30 @@ namespace UnityMcpPro
                                     { "severity", "error" },
                                     { "group", gName },
                                     { "path", assetPath },
-                                    { "message", $"Asset missing: {assetPath} in group '{gName}'" }
+                                    { "guid", guid },
+                                    { "message", $"Asset missing: {label} in group '{gName}'" }
                                 });
                             }
                             else
                             {
+                                var files = System.IO.Directory.Exists(onDisk)
+                                    ? AssetDatabase.FindAssets("", new[] { assetPath }).Select(AssetDatabase.GUIDToAssetPath).Where(f => !AssetDatabase.IsValidFolder(f)).Distinct().ToArray()
+                                    : new[] { assetPath };
+                                foreach (var dependency in AssetDatabase.GetDependencies(files, true).Concat(files))
+                                {
+                                    if (dependency.EndsWith(".cs") || dependency.EndsWith(".dll") || dependency.EndsWith(".asmdef")) continue;
+                                    if (!usedByGroups.TryGetValue(dependency, out var users)) usedByGroups[dependency] = users = new HashSet<string>();
+                                    // Marked, because an asset that is addressable itself is in one bundle only.
+                                    users.Add(files.Contains(dependency) ? "" : gName);
+                                }
+
                                 // Estimate size
                                 var importer = AssetImporter.GetAtPath(assetPath);
                                 if (importer != null)
                                 {
                                     var fileInfo = new System.IO.FileInfo(System.IO.Path.Combine(Application.dataPath, "..", assetPath));
                                     if (fileInfo.Exists)
-                                        groupSize += (int)fileInfo.Length;
+                                        groupSize += fileInfo.Length;
                                 }
                             }
                         }
@@ -471,6 +511,17 @@ namespace UnityMcpPro
                     });
                 }
             }
+
+            // What several groups need without being addressable is packed into the bundles of each.
+            foreach (var shared in usedByGroups.Where(d => d.Value.Count > 1 && !d.Value.Contains("")).OrderByDescending(d => d.Value.Count).Take(100))
+                issues.Add(new Dictionary<string, object>
+                {
+                    { "type", "duplicate_dependency" },
+                    { "severity", "warning" },
+                    { "assetPath", shared.Key },
+                    { "groups", shared.Value.ToList() },
+                    { "message", $"'{shared.Key}' is packed into the bundles of {shared.Value.Count} groups: {string.Join(", ", shared.Value)}. Make it addressable to have it once." }
+                });
 
             return new Dictionary<string, object>
             {
