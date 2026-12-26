@@ -331,7 +331,7 @@ public static class McpDynamicScript
         /// The errors Unity would find in new scripts, as "CS0542: ...". Null when they can't be
         /// checked, because no compiler was found. The scripts are only compiled, never loaded.
         /// </summary>
-        internal static List<string> FindCompileErrors(string[] codes)
+        public static List<string> FindCompileErrors(string[] codes)
         {
             var roslyn = FindRoslyn(EditorApplication.applicationContentsPath);
             if (!roslyn.HasValue) return null;

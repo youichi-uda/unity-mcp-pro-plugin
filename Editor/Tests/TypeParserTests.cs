@@ -52,6 +52,13 @@ namespace UnityMcpPro.Tests
             Assert.Throws<ArgumentException>(() => TypeParser.ParseVector3("1,2"));
         }
 
+        [Test]
+        public void ParseVector3_FourNumbers_Throws()
+        {
+            // A quaternion read as Euler angles would turn the object somewhere else.
+            Assert.Throws<ArgumentException>(() => TypeParser.ParseVector3("0,0.707,0,0.707"));
+        }
+
         // --- ParseVector2 ---
 
         [Test]
@@ -121,6 +128,13 @@ namespace UnityMcpPro.Tests
         {
             var c = TypeParser.ParseColor("Color(0,1,0,1)");
             Assert.AreEqual(new Color(0, 1, 0, 1), c);
+        }
+
+        [Test]
+        public void ParseColor_0To255_Throws()
+        {
+            Assert.Throws<ArgumentException>(() => TypeParser.ParseColor("255,0,0"));
+            Assert.AreEqual(new Color(2.5f, 1, 0, 1), TypeParser.ParseColor("2.5,1,0"), "HDR colors stay possible");
         }
 
         [Test]

@@ -168,5 +168,22 @@ namespace UnityMcpPro.Tests
             Assert.IsNotNull(receivedParams);
             Assert.AreEqual("value", receivedParams["key"]);
         }
+
+        [Test]
+        public void Commands_ReadAndWriteNumbersWithAPoint_InEveryLanguage()
+        {
+            var thread = System.Threading.Thread.CurrentThread;
+            var before = thread.CurrentCulture;
+            try
+            {
+                thread.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+                _router.Register("number", p => new Dictionary<string, object> { { "text", $"{0.5f}" }, { "read", float.Parse("0.025") } });
+                var result = (Dictionary<string, object>)_router.ExecuteDirect("number", new Dictionary<string, object>());
+                Assert.AreEqual("0.5", result["text"]);
+                Assert.AreEqual(0.025f, result["read"]);
+                Assert.AreEqual("de-DE", thread.CurrentCulture.Name);
+            }
+            finally { thread.CurrentCulture = before; }
+        }
     }
 }

@@ -60,6 +60,13 @@ namespace UnityMcpPro.Tests
         // --- Round-trip ---
 
         [Test]
+        public void Serialize_AllNumbersAreNumbers_AndNaNIsText()
+        {
+            var json = JsonHelper.Serialize(new List<object> { 4000000000u, 1UL, (ushort)2, 1.5m, float.NaN, double.PositiveInfinity });
+            Assert.AreEqual("[4000000000,1,2,1.5,\"NaN\",\"Infinity\"]", json.Replace(" ", ""));
+        }
+
+        [Test]
         public void RoundTrip_SuccessResponse_IsValidJson()
         {
             var data = new Dictionary<string, object>
