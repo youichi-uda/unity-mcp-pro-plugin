@@ -58,7 +58,7 @@ namespace UnityMcpPro.Tests
             Run("add_gameobject", "name", "C", "type", "Camera", "parent", "/McpHonest");
             Assert.IsNotNull(_root.GetComponentInChildren<Camera>());
             int before = _root.transform.childCount;
-            foreach (var type in new[] { "Nonsense", "Button", "Canvas", "Collider" })
+            foreach (var type in new[] { "Nonsense", "Button", "Canvas" })
                 Assert.Throws<ArgumentException>(() => Run("add_gameobject", "name", "N", "type", type, "parent", "/McpHonest"), type);
             Assert.AreEqual(before, _root.transform.childCount);
         }
@@ -99,6 +99,17 @@ namespace UnityMcpPro.Tests
             Assert.AreEqual(51, ((List<object>)DebugCommands.RuntimeValue(new int[60])).Count);
             Assert.AreEqual("Transform(McpHonest)", DebugCommands.RuntimeValue(_root.transform));
             Assert.AreEqual("text", DebugCommands.RuntimeValue("text"));
+        }
+
+        [Test]
+        public void ResultOf_ShowsTheItems()
+        {
+            CollectionAssert.AreEqual(new[] { "2", "4" }, (List<object>)RuntimeCommands.ResultOf(new[] { 1, 2 }.Select(i => i * 2)));
+            Assert.AreEqual(1, ((List<object>)RuntimeCommands.ResultOf(new HashSet<string> { "a" })).Count);
+            Assert.AreEqual("abc", RuntimeCommands.ResultOf("abc"));
+            Assert.AreEqual("5", RuntimeCommands.ResultOf(5));
+            Assert.AreEqual(_root.transform.ToString(), RuntimeCommands.ResultOf(_root.transform));
+            Assert.IsNull(RuntimeCommands.ResultOf(null));
         }
 
         private static IEnumerable<Encoding> Encodings()

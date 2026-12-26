@@ -156,7 +156,7 @@ public static class McpDynamicScript
                 return new Dictionary<string, object>
                 {
                     { "success", true },
-                    { "result", result?.ToString() },
+                    { "result", ResultOf(result) },
                     { "type", result?.GetType().Name ?? "null" }
                 };
             }
@@ -164,6 +164,14 @@ public static class McpDynamicScript
             {
                 throw new InvalidOperationException($"Script execution error: {tie.InnerException?.Message ?? tie.Message}");
             }
+        }
+
+        /// <summary>What a script returned: the items of a list, not the name of its type.</summary>
+        public static object ResultOf(object result)
+        {
+            // A Transform is a list of its children.
+            if (!(result is System.Collections.IEnumerable many) || result is string || result is UnityEngine.Object) return result?.ToString();
+            return DebugCommands.RuntimeValue(result is System.Collections.ICollection ? result : many.Cast<object>().Take(1000).ToList());
         }
 
         private static object ExecuteGameScript(Dictionary<string, object> p)
@@ -375,6 +383,9 @@ public static class McpDynamicScript
             rsp.AppendLine("/langversion:" + langVersion);
             if (defines != null && defines.Length > 0) rsp.AppendLine("/define:" + string.Join(";", defines));
             rsp.AppendLine("/optimize-");
+            // In the language of the PC the messages come in its old code page, unreadable here.
+            rsp.AppendLine("/preferreduilang:en-US");
+            rsp.AppendLine("/utf8output");
             rsp.AppendLine($"\"/out:{outputDll}\"");
             foreach (var r in GetReferences())
                 rsp.AppendLine($"\"/reference:{r}\"");
@@ -400,6 +411,7 @@ public static class McpDynamicScript
                 WorkingDirectory       = callDir,
                 RedirectStandardOutput = true,
                 RedirectStandardError  = true,
+                StandardOutputEncoding = Encoding.UTF8,
                 UseShellExecute        = false,
                 CreateNoWindow         = true,
             };
