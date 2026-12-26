@@ -196,6 +196,12 @@ namespace UnityMcpPro
                 convertedArgs = args?.Select(a => (object)a).ToArray() ?? new object[0];
             }
 
+            // Calling a coroutine only prepares it. Its code runs once it is started, so see first that it can be.
+            string noStart = !EditorApplication.isPlaying ? "coroutines only run in Play Mode. Call play_scene first."
+                : !go.activeInHierarchy ? $"'{go.name}' is not active, so it can't be started." : null;
+            if (noStart != null && comp is MonoBehaviour && typeof(System.Collections.IEnumerator).IsAssignableFrom(method.ReturnType))
+                throw new InvalidOperationException($"{methodName} is a coroutine, and {noStart} The method was not called.");
+
             // Only what really changes is kept, so a method that just reads leaves the scene unchanged.
             if (!EditorApplication.isPlaying)
                 foreach (var c in go.GetComponents<Component>())
@@ -218,13 +224,15 @@ namespace UnityMcpPro
                 { "component", componentName },
                 { "method", methodName }
             };
-            // Calling a coroutine only prepares it. Its code runs once it is started.
-            if (returnVal is System.Collections.IEnumerator routine)
+            if (returnVal is System.Collections.IEnumerator routine && comp is MonoBehaviour owner)
             {
-                if (!EditorApplication.isPlaying)
-                    throw new InvalidOperationException($"{methodName} is a coroutine, and coroutines only run in Play Mode; none of its code has run. Call play_scene first.");
-                if (!(comp is MonoBehaviour owner) || !owner.gameObject.activeInHierarchy)
-                    throw new InvalidOperationException($"{methodName} is a coroutine, and '{go.name}' is not active, so it can't be started; none of its code has run.");
+                // Declared as something else, such as object, so this was not known before the call.
+                if (noStart != null || owner == null || !go.activeInHierarchy)
+                {
+                    result["returnValue"] = "coroutine, not started";
+                    result["warning"] = $"{methodName} was called and returned a coroutine, which was not started: " + (noStart ?? $"'{go.name}' is not active any more.");
+                    return result;
+                }
                 owner.StartCoroutine(routine);
                 result["returnValue"] = "coroutine started";
                 result["coroutine_started"] = true;
@@ -339,7 +347,10 @@ namespace UnityMcpPro
                 foreach (System.Collections.DictionaryEntry e in map)
                 {
                     if (entries.Count == MaxItems) { entries["..."] = $"{map.Count - MaxItems} more"; break; }
-                    entries[SerializeRuntimeValue(e.Key)] = RuntimeValue(e.Value, depth + 1);
+                    // Two keys can have the same text: objects of one name, or 0.0001 and 0.0002.
+                    string text = SerializeRuntimeValue(e.Key), key = text;
+                    for (int n = 2; entries.ContainsKey(key); n++) key = $"{text} #{n}";
+                    entries[key] = RuntimeValue(e.Value, depth + 1);
                 }
                 return entries;
             }
