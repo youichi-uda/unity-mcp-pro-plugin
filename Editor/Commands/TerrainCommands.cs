@@ -61,8 +61,6 @@ namespace UnityMcpPro
             string goPath = GetStringParam(p, "game_object_path");
             string mode = GetStringParam(p, "mode");
             float value = GetFloatParam(p, "value", 0f);
-            int centerX = GetIntParam(p, "center_x", -1);
-            int centerY = GetIntParam(p, "center_y", -1);
             int radius = GetIntParam(p, "radius", 50);
             float strength = GetFloatParam(p, "strength", 0.1f);
 
@@ -76,6 +74,8 @@ namespace UnityMcpPro
 
             var data = terrain.terrainData;
             int res = data.heightmapResolution;
+            int centerX = GetIntParam(p, "center_x", res / 2);
+            int centerY = GetIntParam(p, "center_y", res / 2);
 
             if (string.IsNullOrEmpty(mode))
             {
@@ -101,9 +101,9 @@ namespace UnityMcpPro
                     break;
 
                 case "raise":
-                    if (centerX < 0) centerX = res / 2;
-                    if (centerY < 0) centerY = res / 2;
-                    if (centerX - radius >= res || centerY - radius >= res || radius <= 0)
+                    // From the center to the nearest point of the terrain.
+                    var outside = new Vector2((float)centerX - Mathf.Clamp(centerX, 0, res - 1), (float)centerY - Mathf.Clamp(centerY, 0, res - 1));
+                    if (radius <= 0 || outside.magnitude >= radius)
                         throw new ArgumentException($"That circle is outside the terrain, so nothing was changed. center_x, center_y and radius are in heightmap points, from 0 to {res - 1}; " +
                             $"one unit in the scene is {((res - 1) / data.size.x).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} points along X and {((res - 1) / data.size.z).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} along Z.");
                     var currentHeights = data.GetHeights(0, 0, res, res);

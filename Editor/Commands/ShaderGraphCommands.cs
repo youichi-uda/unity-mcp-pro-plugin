@@ -260,18 +260,22 @@ namespace UnityMcpPro
 
         private static object CreateTarget(string type, out string[] surfaceBlocks)
         {
-            bool srp = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline != null;
+            var pipeline = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline;
+            bool srp = pipeline != null;
+            // The URP package can be installed in a project that uses HDRP.
+            bool urp = srp && FindTypeAnywhere("UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset")?.IsInstanceOfType(pipeline) == true;
             string kind = type.ToLowerInvariant();
             if (kind != "lit" && kind != "unlit" && kind != "sprite")
                 throw new ArgumentException($"Unknown graph type: {type}. Use Lit, Unlit or Sprite. Nothing was created.");
-            if (kind == "sprite" && !srp)
+            if (srp && !urp)
+                throw new InvalidOperationException($"create_shader_graph supports URP and the Built-in pipeline, and this project uses {pipeline.GetType().Name}. Create the graph in the editor. Nothing was created.");
+            if (kind == "sprite" && !urp)
                 throw new ArgumentException("Sprite graphs need URP, and this project uses the Built-in render pipeline. Use Unlit. Nothing was created.");
             Type targetType, subType;
 
-            var urpTarget = FindTypeAnywhere("UnityEditor.Rendering.Universal.ShaderGraph.UniversalTarget");
-            if (srp && urpTarget != null)
+            if (urp)
             {
-                targetType = urpTarget;
+                targetType = FindTypeAnywhere("UnityEditor.Rendering.Universal.ShaderGraph.UniversalTarget");
                 switch (kind)
                 {
                     case "unlit":
@@ -288,7 +292,7 @@ namespace UnityMcpPro
                         break;
                 }
             }
-            else if (!srp)
+            else
             {
                 targetType = FindTypeAnywhere("UnityEditor.Rendering.BuiltIn.ShaderGraph.BuiltInTarget");
                 subType = FindTypeAnywhere(kind == "lit"
@@ -298,8 +302,6 @@ namespace UnityMcpPro
                     ? new[] { "BaseColor", "NormalTS", "Metallic", "Smoothness", "Emission", "Occlusion" }
                     : new[] { "BaseColor" };
             }
-            else
-                throw new InvalidOperationException("create_shader_graph supports URP and the Built-in pipeline; HDRP graphs must be created in the editor.");
 
             if (targetType == null || subType == null)
                 throw new InvalidOperationException($"No Shader Graph target for '{type}' in this render pipeline.");
@@ -482,7 +484,11 @@ namespace UnityMcpPro
                     var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(defaultValue);
                     if (texture != null) Set(Get(prop, "value"), "texture", texture);
                     else if (plain != null && Enum.GetNames(plain).Any(n => n.Equals(defaultValue, StringComparison.OrdinalIgnoreCase)))
+                    {
                         Set(prop, "defaultType", Enum.Parse(plain, defaultValue, true));
+                        // An image that is set wins over the built-in one.
+                        Set(Get(prop, "value"), "texture", null);
+                    }
                     else
                         throw new ArgumentException($"Texture not found at: {defaultValue}. For a Texture2D, default_value is the asset path of an image" +
                             (plain != null ? $", or one of {string.Join(", ", Enum.GetNames(plain))}" : "") + ". Nothing was changed.");
@@ -502,7 +508,7 @@ namespace UnityMcpPro
                 }
             }
 
-            bool connected = Nodes(graph).Any(n => n.GetType().Name == "PropertyNode" && Equals(Get(n, "property"), prop));
+            bool connected = Nodes(graph).Any(n => n.GetType().Name == "PropertyNode" && Equals(Get(n, "property"), prop) && ReachesOutput(graph, n));
             if (created) Invoke(graph, "AddGraphInput", prop);
             SaveGraph(graphPath, graph);
 
@@ -517,9 +523,24 @@ namespace UnityMcpPro
                 { "connected", connected }
             };
             if (!connected)
-                result["warning"] = "No node uses this property yet, so it does not change the look. Drag it from the Blackboard into the graph in the Shader Graph window and connect it.";
+                result["warning"] = "This property is not connected to an output of the graph yet, so it does not change the look. Drag it from the Blackboard into the graph in the Shader Graph window, if it is not there, and connect it.";
             foreach (var kv in ImportStatus(graphPath)) result[kv.Key] = kv.Value;
             return result;
+        }
+
+        /// <summary>True when the edges lead from the node to a block of the vertex or fragment context.</summary>
+        private static bool ReachesOutput(object graph, object node)
+        {
+            var edges = ((IEnumerable)Get(graph, "edges")).Cast<object>()
+                .Select(e => (from: Get(Get(e, "outputSlot"), "node"), to: Get(Get(e, "inputSlot"), "node"))).ToList();
+            var reached = new List<object> { node };
+            for (int i = 0; i < reached.Count; i++)
+            {
+                if (reached[i].GetType().Name == "BlockNode") return true;
+                foreach (var edge in edges)
+                    if (edge.to != null && ReferenceEquals(edge.from, reached[i]) && !reached.Contains(edge.to)) reached.Add(edge.to);
+            }
+            return false;
         }
 
         private static object GetShaderGraphInfo(Dictionary<string, object> p)

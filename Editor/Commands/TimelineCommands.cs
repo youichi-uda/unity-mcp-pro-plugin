@@ -148,6 +148,8 @@ namespace UnityMcpPro
 
             if (string.IsNullOrEmpty(timelinePath))
                 throw new ArgumentException("timeline_path is required");
+            if (startTime < 0 || duration <= 0)
+                throw new ArgumentException($"start_time can't be below 0, and duration must be more than 0, not {startTime} and {duration}. Nothing was added.");
 
             var timelineAsset = AssetDatabase.LoadAssetAtPath<TimelineAsset>(timelinePath);
             if (timelineAsset == null)
@@ -234,8 +236,8 @@ namespace UnityMcpPro
                 { "trackIndex", trackIndex },
                 { "trackName", track.name },
                 { "clipName", timelineClip != null ? timelineClip.displayName : null },
-                { "startTime", startTime },
-                { "duration", duration }
+                { "startTime", timelineClip.start },
+                { "duration", timelineClip.duration }
             };
         }
 
@@ -252,7 +254,7 @@ namespace UnityMcpPro
 
             var tracks = timelineAsset.GetOutputTracks().ToArray();
             var trackInfoList = new List<object>();
-            var directors = FindObjectsByTypeCompat<PlayableDirector>().Where(d => d.playableAsset == timelineAsset).ToArray();
+            var directors = FindObjectsByTypeCompat(typeof(PlayableDirector), true).Cast<PlayableDirector>().Where(d => d.playableAsset == timelineAsset).ToArray();
 
             for (int i = 0; i < tracks.Length; i++)
             {

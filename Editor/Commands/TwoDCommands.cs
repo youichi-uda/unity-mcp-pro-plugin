@@ -441,7 +441,7 @@ namespace UnityMcpPro
                 if (bodyNote.Contains("Dynamic"))
                     warnings.Add("Unity added a Rigidbody2D with this collider, so the object falls in Play Mode. For ground, use setup_2d_physics with body_type Static.");
             }
-            if (collider is CompositeCollider2D && !go.GetComponentsInChildren<Collider2D>(true).Any(IsMerged))
+            if (collider is CompositeCollider2D && !go.GetComponentsInChildren<Collider2D>(true).Any(c => IsMerged(c) && BodyObject(c) == go))
                 warnings.Add("A CompositeCollider2D has no shape of its own, and no other collider on this object or below it is part of it yet. " +
                     "For one that is already there, set its " +
 #if UNITY_6000_0_OR_NEWER
@@ -452,6 +452,13 @@ namespace UnityMcpPro
                     " with update_component; for a new one, pass used_by_composite.");
             if (warnings.Count > 0) result["warning"] = string.Join(" ", warnings);
             return result;
+        }
+
+        /// <summary>The object whose Rigidbody2D a collider belongs to. attachedRigidbody is null for an inactive one.</summary>
+        private static GameObject BodyObject(Collider2D collider)
+        {
+            var body = collider.gameObject.GetComponentInParent<Rigidbody2D>(true);
+            return body != null ? body.gameObject : null;
         }
 
         private static bool IsMerged(Collider2D collider)

@@ -208,10 +208,13 @@ namespace UnityMcpPro
             renderer.sharedMaterials = mats;
 
             var result = (Dictionary<string, object>)Success($"Assigned {mat.name} to {go.name} slot {slot}");
+            var warnings = new List<string>();
             if (parts > 0 && slot >= parts && slot >= before)
-                result["warning"] = $"The mesh of {go.name} has {parts} part(s), so this is an extra material: it is drawn over the last part, on top of the material that is there. To replace that one, use slot {parts - 1}.";
-            else if (slot > before)
-                result["warning"] = $"Slots {before} to {slot - 1} have no material yet and are drawn pink. Assign one to each.";
+                warnings.Add($"The mesh of {go.name} has {parts} part(s), so this is an extra material: it is drawn over the last part, on top of the material that is there. To replace that one, use slot {parts - 1}.");
+            if (slot > before)
+                warnings.Add(slot == before + 1 ? $"Slot {before} has no material yet and is drawn pink. Assign one to it."
+                    : $"Slots {before} to {slot - 1} have no material yet and are drawn pink. Assign one to each.");
+            if (warnings.Count > 0) result["warning"] = string.Join(" ", warnings);
             return result;
         }
 
@@ -262,6 +265,13 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(path))
                 throw new ArgumentException("path is required");
 
+            // Unity loads nothing from outside these folders.
+            path = path.Replace('\\', '/');
+            if (path.StartsWith(ProjectRoot + "/", StringComparison.OrdinalIgnoreCase)) path = path.Substring(ProjectRoot.Length + 1);
+            if (path.Contains(":"))
+                throw new ArgumentException($"{path} is outside the project. Use a path such as Assets/Shaders/Glow.shader. Nothing was created.");
+            if (!path.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) && !path.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase))
+                path = "Assets/" + path.TrimStart('/');
             if (!path.EndsWith(".shader"))
                 path += ".shader";
 
@@ -307,7 +317,9 @@ namespace UnityMcpPro
                 warnings.Add("Surface shaders work only in the Built-in render pipeline. This project uses " +
                     $"{GraphicsSettings.currentRenderPipeline.GetType().Name}, where objects with this shader are drawn pink. Use create_shader_graph for a lit shader.");
             var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
-            if (shader != null && ShaderUtil.ShaderHasError(shader))
+            if (shader == null)
+                warnings.Add($"The file was written, but Unity did not load it as a shader, so no material can use it. Check that {path} is in a folder that Unity imports (not one that starts with '.' or ends with '~').");
+            else if (ShaderUtil.ShaderHasError(shader))
             {
                 result["errors"] = ShaderUtil.GetShaderMessages(shader)
                     .Where(m => m.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error)

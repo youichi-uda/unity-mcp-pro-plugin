@@ -90,7 +90,7 @@ namespace UnityMcpPro
 
             if (p.ContainsKey("orthographic"))
             {
-                sv.orthographic = orthographic;
+                SetOrthographic(sv, orthographic);
                 changes.Add("orthographic");
             }
 
@@ -124,6 +124,13 @@ namespace UnityMcpPro
                 result["warning"] = "pivot was not used, because position was given too: the pivot follows from the position, the rotation and the size. Pass only one of the two.";
             }
             return result;
+        }
+
+        /// <summary>cameraDistance reads the projection from the camera, which would follow only when the view is drawn.</summary>
+        private static void SetOrthographic(SceneView sv, bool orthographic)
+        {
+            sv.orthographic = orthographic;
+            sv.camera.orthographic = orthographic;
         }
 
         private static DrawCameraMode? ParseDrawMode(string mode)
@@ -258,7 +265,7 @@ namespace UnityMcpPro
                     throw new ArgumentException($"Invalid direction: {direction}. Use: top, bottom, front, back, left, right, perspective");
             }
 
-            sv.orthographic = ortho;
+            SetOrthographic(sv, ortho);
             sv.rotation = rotation;
             sv.Repaint();
 
