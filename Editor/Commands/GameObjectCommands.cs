@@ -38,6 +38,7 @@ namespace UnityMcpPro
             var rotation = Read("rotation");
             var scale = Read("scale");
 
+            var component = ComponentFor(type, out var lightType);
             GameObject go;
 
             switch (type.ToLower())
@@ -51,6 +52,16 @@ namespace UnityMcpPro
                 default: go = new GameObject(); break;
             }
 
+            if (component != null)
+            {
+                var made = component == typeof(Transform) ? go.transform : go.AddComponent(component);
+                if (made == null)
+                {
+                    UnityEngine.Object.DestroyImmediate(go);
+                    throw new InvalidOperationException($"Unity refused to add {component.Name} (see the console); nothing was created");
+                }
+                if (made is Light light && lightType.HasValue) light.type = lightType.Value;
+            }
             go.name = name;
             if (parent != null) go.transform.SetParent(parent, false);
 
@@ -68,6 +79,36 @@ namespace UnityMcpPro
                 { "type", type },
                 { "path", GetGameObjectPath(go) }
             };
+        }
+
+        /// <summary>
+        /// The component that makes an object of this type, or null for an empty one and the basic
+        /// shapes. An unknown type is an error: it used to give an empty object.
+        /// </summary>
+        private static Type ComponentFor(string type, out LightType? lightType)
+        {
+            lightType = null;
+            string key = type.Trim().ToLowerInvariant().Replace(" ", "").Replace("_", "").Replace("-", "");
+            switch (key)
+            {
+                case "": case "empty": case "gameobject": case "none": case "transform":
+                case "cube": case "sphere": case "capsule": case "cylinder": case "plane": case "quad":
+                    return null;
+                case "pointlight": lightType = LightType.Point; return typeof(Light);
+                case "spotlight": case "spot": lightType = LightType.Spot; return typeof(Light);
+                case "directionallight": lightType = LightType.Directional; return typeof(Light);
+                case "sprite": case "2dsprite": return typeof(SpriteRenderer);
+            }
+
+            var found = TypeParser.FindComponentType(type.Trim());
+            string space = found?.Namespace ?? "";
+            if (found == typeof(Canvas) || found == typeof(RectTransform) || space.StartsWith("UnityEngine.UI") || space == "TMPro" ||
+                new[] { "button", "text", "image", "panel", "slider", "toggle", "dropdown", "inputfield", "scrollview", "canvas" }.Contains(key))
+                throw new ArgumentException($"'{type}' is a UI element; nothing was created. Use create_canvas for a canvas, and add_ui_element for what goes on it.");
+            if (found == null || found.IsAbstract)
+                throw new ArgumentException($"Unknown type: {type}; nothing was created. Use Empty, Cube, Sphere, Capsule, Cylinder, Plane, Quad, " +
+                    "Point Light, Spot Light, Directional Light, or the name of a component such as Camera or AudioSource.");
+            return found;
         }
 
         private static object DeleteGameObject(Dictionary<string, object> p)
@@ -263,12 +304,33 @@ namespace UnityMcpPro
 
             var original = FindGameObject(path);
             var parent = string.IsNullOrEmpty(parentPath) ? original.transform.parent : FindGameObject(parentPath).transform;
-            var duplicate = UnityEngine.Object.Instantiate(original);
-            duplicate.name = !string.IsNullOrEmpty(newName) ? newName : original.name + " (Copy)";
+            string name = !string.IsNullOrEmpty(newName) ? newName : original.name + " (Copy)";
 
-            if (parent != null) duplicate.transform.SetParent(parent, false);
-
-            Undo.RegisterCreatedObjectUndo(duplicate, $"MCP: Duplicate {original.name}");
+            // Instantiate gives a copy that is no longer linked to its prefab.
+            var duplicate = HasPrefabParts(original) ? DuplicateLinked(original) : null;
+            if (duplicate != null)
+            {
+                RecordUndo(duplicate, $"Duplicate {original.name}");
+                duplicate.name = name;
+                if (parent != original.transform.parent)
+                {
+                    var t = duplicate.transform;
+                    var (position, rotation, scale) = (t.localPosition, t.localRotation, t.localScale);
+                    Undo.SetTransformParent(t, parent, $"MCP: Duplicate {original.name}");
+                    RecordUndo(t, $"Duplicate {original.name}");
+                    (t.localPosition, t.localRotation, t.localScale) = (position, rotation, scale);
+                }
+            }
+            else
+            {
+                duplicate = UnityEngine.Object.Instantiate(original);
+                duplicate.name = name;
+                if (parent != null) duplicate.transform.SetParent(parent, false);
+                // Without a parent it is made in the active scene, which may be another one.
+                else if (duplicate.scene != original.scene && original.scene.isLoaded)
+                    UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(duplicate, original.scene);
+                Undo.RegisterCreatedObjectUndo(duplicate, $"MCP: Duplicate {original.name}");
+            }
 
             return new Dictionary<string, object>
             {
@@ -277,6 +339,23 @@ namespace UnityMcpPro
                 { "duplicate", GetGameObjectPath(duplicate) },
                 { "name", duplicate.name }
             };
+        }
+
+        private static bool HasPrefabParts(GameObject go)
+            => !EditorApplication.isPlaying && go.GetComponentsInChildren<Transform>(true).Any(t => PrefabUtility.IsPartOfPrefabInstance(t));
+
+        /// <summary>What Ctrl+D does: prefabs in the copy stay linked. Null when Unity makes no copy.</summary>
+        private static GameObject DuplicateLinked(GameObject original)
+        {
+            var selected = Selection.objects;
+            try
+            {
+                Selection.objects = new UnityEngine.Object[] { original };
+                Unsupported.DuplicateGameObjectsUsingPasteboard();
+                var copy = Selection.activeGameObject;
+                return copy != null && copy != original && copy.scene == original.scene ? copy : null;
+            }
+            finally { Selection.objects = selected; }
         }
 
         private static object MoveGameObject(Dictionary<string, object> p)
@@ -290,10 +369,23 @@ namespace UnityMcpPro
             var newParent = string.IsNullOrEmpty(newParentPath) ? null : FindGameObject(newParentPath).transform;
             if (newParent != null && newParent.IsChildOf(go.transform))
                 throw new ArgumentException($"'{newParentPath}' is '{go.name}' itself or inside it; nothing was moved");
+            var oldParent = go.transform.parent;
+            if (oldParent != null && oldParent != newParent && IsFixedInPrefab(go))
+                throw new InvalidOperationException($"'{go.name}' belongs to the prefab instance '{PrefabUtility.GetOutermostPrefabInstanceRoot(go).name}', and Unity does not let its parts be moved; nothing was moved. " +
+                    "Change the prefab itself, or unpack the instance first (PrefabUtility.UnpackPrefabInstance with execute_editor_script).");
             Undo.SetTransformParent(go.transform, newParent, $"MCP: Move {go.name}");
+            if (go.transform.parent != newParent)
+                throw new InvalidOperationException($"Unity did not move '{go.name}' (see the console); it is still at {GetGameObjectPath(go)}");
 
             if (siblingIndex >= 0)
-                go.transform.SetSiblingIndex(siblingIndex);
+            {
+                if (newParent == null) Undo.SetSiblingIndex(go.transform, siblingIndex, $"MCP: Move {go.name}");
+                else
+                {
+                    Undo.RegisterChildrenOrderUndo(newParent, $"MCP: Move {go.name}");
+                    go.transform.SetSiblingIndex(siblingIndex);
+                }
+            }
 
             EditorUtility.SetDirty(go);
 
@@ -305,6 +397,10 @@ namespace UnityMcpPro
                 { "siblingIndex", go.transform.GetSiblingIndex() }
             };
         }
+
+        private static bool IsFixedInPrefab(GameObject go)
+            => !EditorApplication.isPlaying && PrefabUtility.IsPartOfPrefabInstance(go) &&
+                !PrefabUtility.IsAnyPrefabInstanceRoot(go) && !PrefabUtility.IsAddedGameObjectOverride(go);
 
         private static object SelectGameObject(Dictionary<string, object> p)
         {
@@ -335,8 +431,7 @@ namespace UnityMcpPro
             int maxResults = GetIntParam(p, "max_results", 100);
 
             var results = new List<object>();
-            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
-            var rootObjects = scene.GetRootGameObjects();
+
 
             // Collect candidates
             Type componentType = null;
@@ -355,35 +450,27 @@ namespace UnityMcpPro
                     throw new ArgumentException($"Layer not found: {layerName}");
             }
 
-            // If tag is specified, use Unity's tag search first
-            GameObject[] candidates;
+            // All loaded scenes, the active one first.
+            var active = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            var scenes = Enumerable.Range(0, UnityEngine.SceneManagement.SceneManager.sceneCount)
+                .Select(UnityEngine.SceneManagement.SceneManager.GetSceneAt)
+                .Where(s => s.isLoaded).OrderBy(s => s == active ? 0 : 1).ToList();
+            var candidates = scenes.SelectMany(s => s.GetRootGameObjects())
+                .SelectMany(root => root.GetComponentsInChildren<Transform>(includeInactive)).Select(t => t.gameObject).ToList();
+
             if (!string.IsNullOrEmpty(tag))
             {
-                try
-                {
-                    candidates = GameObject.FindGameObjectsWithTag(tag);
-                }
-                catch
-                {
+                if (!UnityEditorInternal.InternalEditorUtility.tags.Contains(tag))
                     throw new ArgumentException($"Tag not found: {tag}");
-                }
-            }
-            else
-            {
-                // Collect all objects from scene
-                var allObjects = new List<GameObject>();
-                foreach (var root in rootObjects)
-                {
-                    foreach (var t in root.GetComponentsInChildren<Transform>(includeInactive))
-                        allObjects.Add(t.gameObject);
-                }
-                candidates = allObjects.ToArray();
+                candidates.RemoveAll(c => !c.CompareTag(tag));
+                // Those in no listed scene: DontDestroyOnLoad objects in Play Mode.
+                candidates.AddRange(GameObject.FindGameObjectsWithTag(tag).Except(candidates).ToList());
             }
 
+            int total = 0;
             var writer = new SceneLookup.PathWriter();
             foreach (var go in candidates)
             {
-                if (results.Count >= maxResults) break;
                 if (!includeInactive && !go.activeInHierarchy) continue;
 
                 // Name filter
@@ -401,7 +488,9 @@ namespace UnityMcpPro
                 if (layerIndex >= 0 && go.layer != layerIndex)
                     continue;
 
-                results.Add(new Dictionary<string, object>
+                total++;
+                if (results.Count >= maxResults) continue;
+                var item = new Dictionary<string, object>
                 {
                     { "name", go.name },
                     { "path", GetGameObjectPath(go, writer) },
@@ -409,14 +498,22 @@ namespace UnityMcpPro
                     { "layer", LayerMask.LayerToName(go.layer) },
                     { "active", go.activeSelf },
                     { "childCount", go.transform.childCount }
-                });
+                };
+                if (scenes.Count > 1) item["scene"] = go.scene.name;
+                results.Add(item);
             }
 
-            return new Dictionary<string, object>
+            var answer = new Dictionary<string, object>
             {
                 { "count", results.Count },
+                { "total", total },
                 { "results", results }
             };
+            if (total > results.Count)
+                answer["warning"] = $"{total} objects match, and only the first {results.Count} are listed. Pass a larger max_results, or a narrower search.";
+            else if (total == 0 && !includeInactive)
+                answer["note"] = "Inactive objects were not searched; include_inactive: true does that.";
+            return answer;
         }
 
         // Helper methods now in BaseCommand: FindComponent, GetGameObjectPath, GetSerializedPropertyValue, SetSerializedPropertyValue
