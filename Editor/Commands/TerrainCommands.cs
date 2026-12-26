@@ -59,7 +59,7 @@ namespace UnityMcpPro
         {
             ThrowIfPlaying("set_terrain_heightmap");
             string goPath = GetStringParam(p, "game_object_path");
-            string mode = GetStringParam(p, "mode", "flat");
+            string mode = GetStringParam(p, "mode");
             float value = GetFloatParam(p, "value", 0f);
             int centerX = GetIntParam(p, "center_x", -1);
             int centerY = GetIntParam(p, "center_y", -1);
@@ -75,9 +75,20 @@ namespace UnityMcpPro
                 throw new ArgumentException($"No Terrain on {go.name}");
 
             var data = terrain.terrainData;
-            RecordUndo(data, "Set Heightmap");
-
             int res = data.heightmapResolution;
+
+            if (string.IsNullOrEmpty(mode))
+            {
+                var others = Array.FindAll(new[] { "center_x", "center_y", "radius", "strength", "scale" }, p.ContainsKey);
+                if (others.Length > 0)
+                    throw new ArgumentException($"mode is needed with {string.Join(", ", others)}: 'raise' lifts one area and 'perlin' replaces all heights with noise. " +
+                        "Without a mode the whole terrain would be made flat. Nothing was changed.");
+                mode = "flat";
+            }
+            if (mode.ToLower() == "flat" && !(value >= 0f && value <= 1f))
+                throw new ArgumentException($"value is a part of the terrain's height of {data.size.y}, from 0 to 1, not {value}. " +
+                    $"For {value} units, pass {(value / data.size.y).ToString(System.Globalization.CultureInfo.InvariantCulture)}. Nothing was changed.");
+            RecordUndo(data, "Set Heightmap");
 
             switch (mode.ToLower())
             {
@@ -92,6 +103,9 @@ namespace UnityMcpPro
                 case "raise":
                     if (centerX < 0) centerX = res / 2;
                     if (centerY < 0) centerY = res / 2;
+                    if (centerX - radius >= res || centerY - radius >= res || radius <= 0)
+                        throw new ArgumentException($"That circle is outside the terrain, so nothing was changed. center_x, center_y and radius are in heightmap points, from 0 to {res - 1}; " +
+                            $"one unit in the scene is {((res - 1) / data.size.x).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} points along X and {((res - 1) / data.size.z).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} along Z.");
                     var currentHeights = data.GetHeights(0, 0, res, res);
                     for (int y = 0; y < res; y++)
                     {

@@ -121,7 +121,7 @@ namespace UnityMcpPro
                 profile = SaveProfileFor(volume, ScriptableObject.CreateInstance(GetVolumeProfileType()));
             Member.Set(volume, "sharedProfile", profile);
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "name", go.name },
@@ -131,6 +131,24 @@ namespace UnityMcpPro
                 { "hasProfile", true },
                 { "profilePath", AssetDatabase.GetAssetPath(profile) }
             };
+            string warning = CameraWarning();
+            if (warning != null) result["warning"] = warning;
+            return result;
+        }
+
+        /// <summary>In URP a camera shows volumes only when its Post Processing box is on, and one made by a script has it off.</summary>
+        private static string CameraWarning()
+        {
+            var pipeline = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline;
+            var dataType = FindRenderingType("UnityEngine.Rendering.Universal.UniversalAdditionalCameraData");
+            if (pipeline == null || !pipeline.GetType().Name.StartsWith("Universal") || dataType == null) return null;
+            var camera = Camera.main != null ? Camera.main : FindFirstObjectByTypeCompat<Camera>();
+            if (camera == null) return null;
+            var data = camera.GetComponent(dataType);
+            if (data != null && (bool)Member.Get(data, "renderPostProcessing")) return null;
+            return $"Post Processing is off on the camera {GetGameObjectPath(camera.gameObject)}, so it shows no volume effects. Turn it on: " +
+                (data == null ? "add_component UniversalAdditionalCameraData, then " : "") +
+                "update_component with component UniversalAdditionalCameraData, property m_RenderPostProcessing, value true.";
         }
 
         private static object SetVolumeEffect(Dictionary<string, object> p)
@@ -182,7 +200,7 @@ namespace UnityMcpPro
                 { "propertiesSet", values.Keys.ToList() },
                 { "values", values }
             };
-            DescribeProfile(result, profile, note, failed);
+            DescribeProfile(result, profile, note, failed, cameras: true);
             return result;
         }
 
@@ -353,13 +371,14 @@ namespace UnityMcpPro
         }
 
         private static void DescribeProfile(Dictionary<string, object> result, ScriptableObject profile, string note,
-            Dictionary<string, object> failed)
+            Dictionary<string, object> failed, bool cameras = false)
         {
             string path = AssetDatabase.GetAssetPath(profile);
             if (!string.IsNullOrEmpty(path)) result["profilePath"] = path;
 
             var warnings = new List<string>();
             if (note != null) warnings.Add(note);
+            if (cameras && CameraWarning() is string camera) warnings.Add(camera);
             if (failed.Count > 0)
             {
                 result["properties_failed"] = failed;
@@ -649,7 +668,7 @@ namespace UnityMcpPro
                 { "appliedEffects", applied.Select(e => e.GetType().Name).ToList() },
                 { "values", values }
             };
-            DescribeProfile(result, profile, note, failed);
+            DescribeProfile(result, profile, note, failed, cameras: true);
             return result;
         }
 

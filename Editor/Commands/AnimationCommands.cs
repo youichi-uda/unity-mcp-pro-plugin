@@ -51,13 +51,17 @@ namespace UnityMcpPro
             AssetDatabase.CreateAsset(clip, path);
             AssetDatabase.SaveAssets();
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "path", path },
-                { "length", length },
+                { "length", clip.length },
                 { "loop", loop }
             };
+            if (p.ContainsKey("length") && !Mathf.Approximately(length, clip.length))
+                result["warning"] = "Unity has no length setting for a clip: it ends at its last key, and an empty one counts as 1 second. " +
+                    $"For {length.ToString(System.Globalization.CultureInfo.InvariantCulture)} seconds, add a key at that time with add_animation_keyframe.";
+            return result;
         }
 
         private static object AddAnimationKeyframe(Dictionary<string, object> p)

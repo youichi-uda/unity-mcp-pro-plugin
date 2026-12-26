@@ -159,6 +159,9 @@ namespace UnityMcpPro
 
             var track = tracks[trackIndex];
             TimelineClip timelineClip = null;
+            if (!string.IsNullOrEmpty(clipAssetPath) && !(track is AnimationTrack) && !(track is AudioTrack))
+                throw new ArgumentException($"Track {trackIndex} ('{track.name}') is of type {track.GetType().Name}, which can't play {clipAssetPath}. " +
+                    "Leave clip_asset_path out, or use an Animation or Audio track. Nothing was added.");
 
             if (!string.IsNullOrEmpty(clipAssetPath))
             {
@@ -215,11 +218,11 @@ namespace UnityMcpPro
                 }
             }
 
-            if (timelineClip != null)
-            {
-                timelineClip.start = startTime;
-                timelineClip.duration = duration;
-            }
+            if (timelineClip == null)
+                throw new InvalidOperationException($"Track {trackIndex} ('{track.name}') is of type {track.GetType().Name}, which has no clips; nothing was added." +
+                    (track is SignalTrack ? " It holds signal emitters, which are added in the Timeline window." : ""));
+            timelineClip.start = startTime;
+            timelineClip.duration = duration;
 
             EditorUtility.SetDirty(timelineAsset);
             AssetDatabase.SaveAssets();
@@ -249,6 +252,7 @@ namespace UnityMcpPro
 
             var tracks = timelineAsset.GetOutputTracks().ToArray();
             var trackInfoList = new List<object>();
+            var directors = FindObjectsByTypeCompat<PlayableDirector>().Where(d => d.playableAsset == timelineAsset).ToArray();
 
             for (int i = 0; i < tracks.Length; i++)
             {
@@ -268,6 +272,7 @@ namespace UnityMcpPro
                     });
                 }
 
+                var bound = directors.Select(d => d.GetGenericBinding(track)).Where(b => b != null).ToArray();
                 trackInfoList.Add(new Dictionary<string, object>
                 {
                     { "index", i },
@@ -277,7 +282,8 @@ namespace UnityMcpPro
                     { "locked", track.locked },
                     { "clips", clipInfoList },
                     { "clipCount", clips.Length },
-                    { "hasBinding", track.outputs.Any() }
+                    { "hasBinding", bound.Length > 0 },
+                    { "boundTo", bound.Select(b => (object)(b is GameObject go ? GetGameObjectPath(go) : b is Component c ? GetGameObjectPath(c.gameObject) : b.name)).ToList() }
                 });
             }
 
@@ -316,12 +322,6 @@ namespace UnityMcpPro
             if (timelineAsset == null)
                 throw new ArgumentException($"Timeline asset not found at: {timelinePath}");
 
-            // Ensure the director is using this timeline
-            if (director.playableAsset != timelineAsset)
-            {
-                director.playableAsset = timelineAsset;
-            }
-
             var tracks = timelineAsset.GetOutputTracks().ToArray();
             if (trackIndex < 0 || trackIndex >= tracks.Length)
                 throw new ArgumentException($"Track index {trackIndex} out of range (0-{tracks.Length - 1})");
@@ -329,22 +329,24 @@ namespace UnityMcpPro
             var track = tracks[trackIndex];
             var bindGo = FindGameObject(bindTarget);
 
-            // Determine what to bind based on track type
+            // What the track moves or plays: an Animator, an AudioSource, a whole GameObject...
+            var wanted = track.outputs.Select(o => o.outputTargetType).FirstOrDefault(t => t != null);
+            if (wanted == null)
+                throw new ArgumentException($"Track {trackIndex} ('{track.name}') is of type {track.GetType().Name}, which is not bound to an object. Nothing was changed.");
             UnityEngine.Object bindObj = bindGo;
-            if (track is AnimationTrack)
+            if (typeof(Component).IsAssignableFrom(wanted))
             {
-                var animator = bindGo.GetComponent<Animator>();
-                if (animator != null)
-                    bindObj = animator;
-            }
-            else if (track is AudioTrack)
-            {
-                var audioSource = bindGo.GetComponent<AudioSource>();
-                if (audioSource != null)
-                    bindObj = audioSource;
+                bindObj = bindGo.GetComponent(wanted);
+                if (bindObj == null)
+                {
+                    var below = bindGo.GetComponentInChildren(wanted, true);
+                    throw new ArgumentException($"{bindGo.name} has no {wanted.Name}, so this {track.GetType().Name} would do nothing to it. " +
+                        (below != null ? $"{GetGameObjectPath(below.gameObject)} has one; bind that, or add one" : "Add one") + $" to {bindGo.name} with add_component first. Nothing was changed.");
+                }
             }
 
             RecordUndo(director, "Bind Timeline Track");
+            if (director.playableAsset != timelineAsset) director.playableAsset = timelineAsset;
             director.SetGenericBinding(track, bindObj);
             EditorUtility.SetDirty(director);
 

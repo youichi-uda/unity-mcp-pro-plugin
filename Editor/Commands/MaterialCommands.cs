@@ -49,11 +49,13 @@ namespace UnityMcpPro
             var mat = new Material(shader);
             var props = GetDictParam(p, "properties");
             var applied = new List<object>();
+            string warning;
             try
             {
                 if (props != null)
                     foreach (var kvp in props)
                         applied.AddRange(ApplyMaterialProperty(mat, kvp.Key, kvp.Value));
+                warning = ApplyShaderRules(mat, applied);
             }
             catch
             {
@@ -71,7 +73,7 @@ namespace UnityMcpPro
             AssetDatabase.CreateAsset(mat, path);
             AssetDatabase.SaveAssets();
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "path", path },
@@ -79,6 +81,8 @@ namespace UnityMcpPro
                 { "propertiesSet", applied },
                 { "shaderSubstituted", !string.IsNullOrEmpty(requested) && requested != shaderName }
             };
+            if (warning != null) result["warning"] = warning;
+            return result;
         }
 
         private static object GetMaterialProperties(Dictionary<string, object> p)
@@ -159,11 +163,13 @@ namespace UnityMcpPro
 
             Undo.RecordObject(mat, "MCP: Set Material Property");
             var applied = ApplyMaterialProperty(mat, property, p["value"], type);
+            string warning = ApplyShaderRules(mat, applied);
             EditorUtility.SetDirty(mat);
             AssetDatabase.SaveAssets();
 
             var result = (Dictionary<string, object>)Success($"Set {string.Join(" and ", applied)} on {mat.name}");
             result["propertiesSet"] = applied;
+            if (warning != null) result["warning"] = warning;
             return result;
         }
 
@@ -187,19 +193,35 @@ namespace UnityMcpPro
             if (mat == null)
                 throw new ArgumentException($"Material not found at: {matPath}");
 
-            RecordUndo(renderer, "Assign Material");
-
+            // Slots of the mesh that no material fills yet are fine, and so is one more: Unity draws
+            // it over the last part. Further ones would leave empty slots, which are drawn pink.
             var mats = renderer.sharedMaterials;
-            if (slot < 0 || slot >= mats.Length)
-            {
-                var newMats = new Material[slot + 1];
-                Array.Copy(mats, newMats, mats.Length);
-                mats = newMats;
-            }
+            int parts = PartCount(renderer);
+            int limit = Math.Max(mats.Length, parts);
+            if (slot < 0 || slot > limit)
+                throw new ArgumentException($"{go.name} has {limit} material slot(s), so slot {slot} does not exist; the first is 0. Nothing was changed.");
+
+            RecordUndo(renderer, "Assign Material");
+            int before = mats.Length;
+            if (slot >= before) Array.Resize(ref mats, slot + 1);
             mats[slot] = mat;
             renderer.sharedMaterials = mats;
 
-            return Success($"Assigned {mat.name} to {go.name} slot {slot}");
+            var result = (Dictionary<string, object>)Success($"Assigned {mat.name} to {go.name} slot {slot}");
+            if (parts > 0 && slot >= parts && slot >= before)
+                result["warning"] = $"The mesh of {go.name} has {parts} part(s), so this is an extra material: it is drawn over the last part, on top of the material that is there. To replace that one, use slot {parts - 1}.";
+            else if (slot > before)
+                result["warning"] = $"Slots {before} to {slot - 1} have no material yet and are drawn pink. Assign one to each.";
+            return result;
+        }
+
+        /// <summary>The number of parts that each take a material; 0 when it is not known.</summary>
+        private static int PartCount(Renderer renderer)
+        {
+            if (renderer is ParticleSystemRenderer) return 2; // particles and trails
+            var mesh = renderer is SkinnedMeshRenderer skinned ? skinned.sharedMesh
+                : renderer.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
+            return mesh != null ? mesh.subMeshCount : 0;
         }
 
         private static object ListShaders(Dictionary<string, object> p)
@@ -258,9 +280,11 @@ namespace UnityMcpPro
                         content = GetSurfaceShaderTemplate(shaderName);
                         break;
                     case "unlit":
-                    default:
                         content = GetUnlitShaderTemplate(shaderName);
                         break;
+                    default:
+                        throw new ArgumentException($"Unknown shader type: {type}. Use Unlit or Surface, or pass the code in template. Nothing was created." +
+                            (GraphicsSettings.currentRenderPipeline != null ? " For a lit shader in this render pipeline, use create_shader_graph." : ""));
                 }
             }
             RefuseOverwrite(p, path, content);
@@ -272,12 +296,26 @@ namespace UnityMcpPro
             System.IO.File.WriteAllText(path, content);
             AssetDatabase.Refresh();
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "path", path },
                 { "type", type }
             };
+            var warnings = new List<string>();
+            if (string.IsNullOrEmpty(template) && type.ToLower() == "surface" && GraphicsSettings.currentRenderPipeline != null)
+                warnings.Add("Surface shaders work only in the Built-in render pipeline. This project uses " +
+                    $"{GraphicsSettings.currentRenderPipeline.GetType().Name}, where objects with this shader are drawn pink. Use create_shader_graph for a lit shader.");
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
+            if (shader != null && ShaderUtil.ShaderHasError(shader))
+            {
+                result["errors"] = ShaderUtil.GetShaderMessages(shader)
+                    .Where(m => m.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error)
+                    .Select(m => (object)$"line {m.line}: {m.message}").Distinct().Take(10).ToList();
+                warnings.Add("The shader has errors, so objects with it are drawn pink.");
+            }
+            if (warnings.Count > 0) result["warning"] = string.Join(" ", warnings);
+            return result;
         }
 
         // The same thing under the name of the Built-in shaders and of URP / HDRP.
@@ -352,6 +390,39 @@ namespace UnityMcpPro
                 else mat.SetVector(name, TypeParser.ParseVector4(strVal));
             }
             return names;
+        }
+
+        /// <summary>
+        /// What the Inspector does after a change: a shader has more than its values, and for example
+        /// ignores the emission color until a keyword is on. Gives a warning when a value did not stay.
+        /// </summary>
+        private static string ApplyShaderRules(Material mat, List<object> changed)
+        {
+            if (changed.Count == 0) return null;
+            if (changed.Contains("_EmissionColor") && mat.GetColor("_EmissionColor").maxColorComponent > 0 &&
+                mat.shader.keywordSpace.FindKeyword("_EMISSION").isValid)
+            {
+                // The check box "Emission" of the Inspector.
+                if ((mat.globalIlluminationFlags & MaterialGlobalIlluminationFlags.EmissiveIsBlack) != 0)
+                    mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
+                mat.EnableKeyword("_EMISSION");
+            }
+
+            var numbers = changed.Cast<string>().Distinct().Where(name =>
+            {
+                var type = mat.shader.GetPropertyType(mat.shader.FindPropertyIndex(name));
+                return type == ShaderPropertyType.Float || type == ShaderPropertyType.Range;
+            }).ToDictionary(name => name, name => mat.GetFloat(name));
+
+            MaterialEditor.ApplyMaterialPropertyDrawers(mat); // [Toggle] and the like
+            var editor = Editor.CreateEditor(mat, typeof(MaterialEditor)) as MaterialEditor;
+            try { editor?.customShaderGUI?.ValidateMaterial(mat); }
+            catch (Exception ex) { Debug.LogWarning($"[MCP] {mat.shader.name} could not update its keywords: {ex.Message}"); }
+            finally { UnityEngine.Object.DestroyImmediate(editor); }
+
+            var reset = numbers.Where(n => mat.GetFloat(n.Key) != n.Value).Select(n => $"{n.Key} is {mat.GetFloat(n.Key).ToString(CultureInfo.InvariantCulture)}").ToList();
+            return reset.Count == 0 ? null : $"The shader works this out from its other settings, so the given value did not stay: {string.Join(", ", reset)}. " +
+                "Change the setting it follows (such as _Surface and _Blend in URP, or _Mode in Standard).";
         }
 
         private static string GetUnlitShaderTemplate(string name)

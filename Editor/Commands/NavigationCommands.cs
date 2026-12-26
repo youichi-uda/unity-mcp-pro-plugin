@@ -54,24 +54,34 @@ namespace UnityMcpPro
             {
                 var comp = (Component)surface;
                 RecordUndo(comp, "MCP: Bake NavMesh");
+                string oldPath = AssetDatabase.GetAssetPath(dataProp?.GetValue(surface) as UnityEngine.Object);
                 buildMethod.Invoke(surface, null);
                 string assetPath = SaveNavMeshData(comp, dataProp);
-                results.Add(new Dictionary<string, object>
+                var entry = new Dictionary<string, object>
                 {
                     { "gameObject", GetGameObjectPath(comp.gameObject) },
                     { "asset", assetPath }
-                });
+                };
+                // Other scenes may use it, so it is not deleted.
+                if (!string.IsNullOrEmpty(oldPath) && oldPath != assetPath) entry["previousAsset"] = oldPath;
+                results.Add(entry);
                 EditorUtility.SetDirty(comp);
                 UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(comp.gameObject.scene);
             }
 
-            return new Dictionary<string, object>
+            int triangles = NavMesh.CalculateTriangulation().indices.Length / 3;
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "addedSurface", addedSurface },
                 { "surfaces", results },
+                { "triangles", triangles },
                 { "message", $"NavMesh bake completed ({results.Count} surface(s))" }
             };
+            if (triangles == 0)
+                result["warning"] = "The NavMesh is empty, so agents can't move. The surface found no floor: check that the scene has meshes or terrain that are active, in the layers and area " +
+                    "that the NavMeshSurface collects, not steeper than the agent's slope, and larger than its radius.";
+            return result;
         }
 
         // BuildNavMesh() only creates in-memory NavMeshData; the Inspector's Bake button

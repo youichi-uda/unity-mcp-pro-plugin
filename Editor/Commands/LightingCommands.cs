@@ -91,21 +91,28 @@ namespace UnityMcpPro
             if (!string.IsNullOrEmpty(fogColorStr)) RenderSettings.fogColor = fogColor;
             RenderSettings.fogDensity = fogDensity;
 
-            return new Dictionary<string, object>
+            var color = RenderSettings.ambientLight;
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "ambientMode", RenderSettings.ambientMode.ToString() },
+                { "ambientColor", $"Color({color.r},{color.g},{color.b},{color.a})" },
                 { "fog", RenderSettings.fog },
                 { "fogDensity", RenderSettings.fogDensity }
             };
+            if (!string.IsNullOrEmpty(ambientColorStr) && RenderSettings.ambientMode == AmbientMode.Skybox)
+                result["warning"] = "The ambient color is stored but not used: in the Skybox mode the ambient light comes from the sky. Pass ambient_mode: \"Flat\" to use the color.";
+            return result;
         }
 
         /// <summary>The settings of the active scene. Unity gives the object only to its own windows.</summary>
-        private static void RecordRenderSettings(string action)
+        internal static void RecordRenderSettings(string action)
         {
             var settings = typeof(RenderSettings).GetMethod("GetRenderSettings", System.Reflection.BindingFlags.Static |
                 System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)?.Invoke(null, null) as UnityEngine.Object;
             if (settings != null) RecordUndo(settings, action);
+            if (!EditorApplication.isPlaying)
+                UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(UnityEngine.SceneManagement.SceneManager.GetActiveScene());
         }
 
         private static object SetSkybox(Dictionary<string, object> p)
@@ -147,7 +154,6 @@ namespace UnityMcpPro
                 RenderSettings.skybox = skyMat;
             }
             else throw new ArgumentException("material_path or procedural_color is required");
-            UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(UnityEngine.SceneManagement.SceneManager.GetActiveScene());
 
             return new Dictionary<string, object>
             {
@@ -170,15 +176,24 @@ namespace UnityMcpPro
                 case "cancel":
                     Lightmapping.Cancel();
                     return Success("Cancelled lighting bake");
-                case "bake":
-                default:
-                    bool started = Lightmapping.BakeAsync();
+                case "status":
                     return new Dictionary<string, object>
                     {
                         { "success", true },
-                        { "message", started ? "Lighting bake started (async)" : "Failed to start bake" },
+                        { "running", Lightmapping.isRunning },
+                        { "progress", Lightmapping.isRunning ? Lightmapping.buildProgress : 0f },
+                        { "hasBakedData", Lightmapping.lightingDataAsset != null }
+                    };
+                case "bake":
+                    bool started = Lightmapping.BakeAsync();
+                    return new Dictionary<string, object>
+                    {
+                        { "success", started },
+                        { "message", started ? "Lighting bake started. It goes on in the background: use mode 'status' to see when it is done." : "Failed to start bake" },
                         { "started", started }
                     };
+                default:
+                    throw new ArgumentException($"Unknown mode: {modeStr}. Use bake, status, clear or cancel. Nothing was started.");
             }
         }
 
