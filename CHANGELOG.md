@@ -2,6 +2,56 @@
 
 Unity MCP Pro editor plugin. The MCP server is distributed separately (itch.io).
 
+## [1.5.4] - 2026-12-28
+
+A second pass over the same problem as 1.5.3: tools that answered "success" but did nothing, did only part of it, or did something else. **Update the plugin and the server together.** Checked in live editors on Windows, Unity 6000.3.31f1 (URP) and 2022.3.62f3 (Built-in); what was not checked is under Known limits.
+
+### Security
+- The server now refuses connections from web pages.
+
+### Fixed: scripts that stop your project from compiling
+- Tools that generate scripts now compile the script before they write it. If it has an error of its own, nothing is written and you get the compiler message. This covers names such as `TakeDamage.cs` with a `TakeDamage` method inside, window titles such as `2D Tool`, and labels with quotes.
+- `create_custom_inspector` lists the fields that Unity really saves. `create_editor_window` draws `enum_field`, and `create_scriptable_wizard` writes default values that fit the type.
+- On systems that write numbers as `0,5`, tools read `0.025` as something else and generated code that did not compile.
+
+### Fixed: generated gameplay scripts
+- AI agent: walls block its view, and it no longer skips waypoints while its path is being calculated.
+- Platformer: turning around keeps the scale of the character, and its own collider no longer counts as ground.
+- Spawner and object pool: destroyed objects no longer count as active. The interaction script finds 2D colliders too.
+
+### Fixed: the scene
+- `add_gameobject` made an empty object for a type it did not know. It now makes `Point Light`, `Spot Light`, `Directional Light` and objects with a component such as `Camera`, and refuses the rest.
+- `duplicate_gameobject` keeps the link to the prefab. `move_gameobject` refuses what a prefab does not allow, and `sibling_index` can be undone.
+- `find_gameobjects` finds inactive objects by tag, and says when there are more results than it lists.
+- `batch_set_static` cleared all flags when one was misspelled.
+- Rotations with four numbers are read as a quaternion, or refused where only Euler angles fit. Colors such as `255,0,0` are refused with a hint instead of glowing white.
+- `play_scene` and the test tools say when they saved your scene first.
+
+### Fixed: scripts, console and UI
+- `edit_script` keeps the text encoding of the file and reports `places_changed`.
+- `get_console_logs` finds errors that have many log lines after them. A refused MCP command no longer counts as an error of your project.
+- `click_button_by_text` and `find_ui_elements` find TextMesh Pro labels, and say when a button is not interactable or the game is not playing.
+- `call_method` starts coroutines, and marks the scene as changed when it runs in the editor.
+- Watches and test results survive the script reload when Play Mode starts. A single axis such as `position.y` can be watched.
+
+### Fixed: project, build and packages
+- `set_build_scenes` refuses scenes that do not exist and lists each one once. Build targets are names; a number is refused.
+- `import_unitypackage` refuses damaged packages and names the files it replaced.
+- `search_in_files` accepts extensions with or without a dot, and says which files it could not read.
+- Texture, draw call, mesh and unused asset checks found too little or named the wrong things. Profiler tools report batches, and deep profiling is switched off again after a recording.
+- Addressables: new groups are included in the build. Localization: `create_string_table` makes one table for each locale.
+- Visual Scripting: `node_id` can be used in `connect_script_nodes`.
+
+### Changed: some calls that used to go through now return an error
+- `add_gameobject` with an unknown type, `batch_set_static` with an unknown flag, build scenes that do not exist, and scripts that would not compile.
+- `create_string_table` for a table that exists. `create_network_behaviour` with a `string` variable, which Netcode can't send; use `FixedString64Bytes`.
+
+### Known limits
+- The changes for Netcode, XR and ECS follow the packages' documentation. They have not been run with those packages installed.
+- Simulated keyboard and mouse input was not run in a live editor for this version, and it was not run on macOS or Linux.
+- We could not test Unity 2021.3 and 2022.1.
+- Undo covers scene edits, not files. Files written by a tool stay after an undo.
+
 ## [1.5.3] - 2026-12-24
 
 A pass over all 276 tools for answers that said "done" when it was not, and for tools that quietly replaced or removed your work. **Update the plugin and the server together.** Checked in live editors on Windows, Unity 6000.3.31f1 (URP) and 2022.3.62f3 (Built-in); what was not checked is under Known limits.
