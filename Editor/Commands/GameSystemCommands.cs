@@ -47,6 +47,7 @@ namespace UnityMcpPro
             RefuseTakenTypeNames(names.Values, scriptPath);
             RefuseOverwrite(p, scriptPath, content,
                 "To reuse the script on another object, use attach_script and update_component.");
+            RefuseUncompilable(content);
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
@@ -338,6 +339,7 @@ namespace UnityMcpPro
             RefuseOverwrite(p, scriptPath, content);
             RefuseOverwrite(p, itemDataPath, itemDataContent,
                 "The inventory script needs its own ItemData class next to it.");
+            RefuseUncompilable(content, itemDataContent);
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
@@ -724,6 +726,7 @@ namespace UnityMcpPro
             RefuseTakenTypeNames(names.Values, scriptPath);
             RefuseOverwrite(p, scriptPath, content,
                 "To reuse the script on another object, use attach_script and update_component.");
+            RefuseUncompilable(content);
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
@@ -791,7 +794,15 @@ namespace UnityMcpPro
             sb.AppendLine("    public int AvailableCount => _pool.Count;");
             sb.AppendLine();
             sb.AppendLine("    /// <summary>Number of objects currently active.</summary>");
-            sb.AppendLine("    public int ActiveCount => _activeObjects.Count;");
+            sb.AppendLine("    public int ActiveCount");
+            sb.AppendLine("    {");
+            sb.AppendLine("        get");
+            sb.AppendLine("        {");
+            sb.AppendLine("            // Objects that something else destroyed.");
+            sb.AppendLine("            _activeObjects.RemoveAll(o => o == null);");
+            sb.AppendLine("            return _activeObjects.Count;");
+            sb.AppendLine("        }");
+            sb.AppendLine("    }");
             sb.AppendLine();
             sb.AppendLine("    /// <summary>The prefab this pool manages.</summary>");
             sb.AppendLine("    public GameObject Prefab => prefab;");
@@ -834,6 +845,7 @@ namespace UnityMcpPro
             sb.AppendLine("    /// <returns>An inactive GameObject ready for use, or null if pool is exhausted.</returns>");
             sb.AppendLine("    public GameObject Get()");
             sb.AppendLine("    {");
+            sb.AppendLine("        while (_pool.Count > 0 && _pool.Peek() == null) _pool.Dequeue();");
             sb.AppendLine("        if (_pool.Count == 0)");
             sb.AppendLine("        {");
             sb.AppendLine("            if (expandable)");
@@ -1084,6 +1096,7 @@ namespace UnityMcpPro
             RefuseOverwrite(p, scriptPath, systemContent);
             RefuseOverwrite(p, nodeScriptPath, nodeContent,
                 "The dialogue script needs its own DialogueNode class next to it.");
+            RefuseUncompilable(systemContent, nodeContent);
 
             string dir = Path.GetDirectoryName(
                 Path.Combine(ProjectRoot, scriptPath)
@@ -1417,6 +1430,7 @@ namespace UnityMcpPro
             RefuseTakenTypeNames(names.Values, scriptPath);
             RefuseOverwrite(p, scriptPath, content,
                 "To reuse the script on another object, use attach_script and update_component.");
+            RefuseUncompilable(content);
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
@@ -1655,6 +1669,19 @@ namespace UnityMcpPro
                 sb.AppendLine();
             }
 
+            // The 2D physics can be switched off in the Package Manager.
+            bool has2D = Type.GetType("UnityEngine.Physics2D, UnityEngine.Physics2DModule") != null;
+            sb.AppendLine("    private void Consider(Component found, ref IInteractable closest, ref float closestDist)");
+            sb.AppendLine("    {");
+            sb.AppendLine("        var interactable = found.GetComponent<IInteractable>();");
+            sb.AppendLine("        if (interactable == null || !interactable.CanInteract) return;");
+            sb.AppendLine();
+            sb.AppendLine("        float dist = Vector3.Distance(transform.position, found.transform.position);");
+            sb.AppendLine("        if (dist >= closestDist) return;");
+            sb.AppendLine("        closestDist = dist;");
+            sb.AppendLine("        closest = interactable;");
+            sb.AppendLine("    }");
+            sb.AppendLine();
             sb.AppendLine("    private void FindClosestInteractable()");
             sb.AppendLine("    {");
             sb.AppendLine("        int count = Physics.OverlapSphereNonAlloc(");
@@ -1665,16 +1692,13 @@ namespace UnityMcpPro
             sb.AppendLine();
             sb.AppendLine("        for (int i = 0; i < count; i++)");
             sb.AppendLine("        {");
-            sb.AppendLine("            var interactable = _overlapResults[i].GetComponent<IInteractable>();");
-            sb.AppendLine("            if (interactable == null || !interactable.CanInteract) continue;");
-            sb.AppendLine();
-            sb.AppendLine("            float dist = Vector3.Distance(transform.position, _overlapResults[i].transform.position);");
-            sb.AppendLine("            if (dist < closestDist)");
-            sb.AppendLine("            {");
-            sb.AppendLine("                closestDist = dist;");
-            sb.AppendLine("                closest = interactable;");
-            sb.AppendLine("            }");
+            sb.AppendLine("            Consider(_overlapResults[i], ref closest, ref closestDist);");
             sb.AppendLine("        }");
+            if (has2D)
+            {
+            sb.AppendLine("        foreach (var found in Physics2D.OverlapCircleAll(transform.position, interactionRange, interactableLayer))");
+            sb.AppendLine("            Consider(found, ref closest, ref closestDist);");
+            }
             sb.AppendLine();
             sb.AppendLine("        if (closest != _closestInteractable)");
             sb.AppendLine("        {");

@@ -35,24 +35,18 @@ namespace UnityMcpPro
 
             var fieldsList = p.ContainsKey("fields") ? p["fields"] as List<object> : null;
 
-            // Determine which using statements we need
-            bool needsMathematics = false;
-            if (fieldsList != null)
-            {
-                foreach (var fieldObj in fieldsList)
-                {
-                    var field = fieldObj as Dictionary<string, object>;
-                    if (field == null) continue;
-                    string fieldType = field.ContainsKey("type") ? field["type"].ToString() : "";
-                    if (IsMathType(fieldType))
-                        needsMathematics = true;
-                }
-            }
+            // The namespaces that the field types come from. Unity.Mathematics is installed with Entities.
+            var types = (fieldsList ?? new List<object>()).OfType<Dictionary<string, object>>().Select(f => GetStringParam(f, "type", "float")).ToList();
+            bool needsMathematics = types.Any(IsMathType);
 
             var sb = new StringBuilder();
             sb.AppendLine("using Unity.Entities;");
             if (needsMathematics)
                 sb.AppendLine("using Unity.Mathematics;");
+            if (NeedsCollections(fieldsList))
+                sb.AppendLine("using Unity.Collections;");
+            if (types.Any(t => System.Text.RegularExpressions.Regex.IsMatch(t, @"\b(Vector[234](Int)?|Color(32)?|Quaternion|Matrix4x4|Bounds|Rect|LayerMask)\b")))
+                sb.AppendLine("using UnityEngine;");
             sb.AppendLine();
             sb.AppendLine($"public struct {name} : IComponentData");
             sb.AppendLine("{");
@@ -203,7 +197,8 @@ namespace UnityMcpPro
                 sb.AppendLine("}");
             }
 
-            WriteScriptFile(p, scriptPath, sb.ToString());
+            // Entities completes a system with a code generator, which the check does not run.
+            WriteScriptFile(p, scriptPath, sb.ToString(), false);
 
             return new Dictionary<string, object>
             {
@@ -238,6 +233,8 @@ namespace UnityMcpPro
             sb.AppendLine("using Unity.Entities;");
             sb.AppendLine("using Unity.Mathematics;");
             sb.AppendLine("using UnityEngine;");
+            if (NeedsCollections(fieldsList))
+                sb.AppendLine("using Unity.Collections;");
             sb.AppendLine();
             sb.AppendLine($"public class {name} : MonoBehaviour");
             sb.AppendLine("{");
@@ -465,17 +462,19 @@ namespace UnityMcpPro
 
         private static bool IsMathType(string type)
         {
-            return type == "float2" || type == "float3" || type == "float4" ||
-                   type == "int2" || type == "int3" || type == "int4" ||
-                   type == "quaternion" || type == "float4x4" || type == "float3x3";
+            return System.Text.RegularExpressions.Regex.IsMatch(type, @"^((bool|int|uint|half|float|double)[234](x[234])?|half|quaternion|Random|RigidTransform)$");
         }
 
-        private static void WriteScriptFile(Dictionary<string, object> p, string scriptPath, string content)
+        private static bool NeedsCollections(List<object> fields)
+            => (fields ?? new List<object>()).OfType<Dictionary<string, object>>().Any(f => GetStringParam(f, "type", "").StartsWith("FixedString") || GetStringParam(f, "type", "").StartsWith("FixedList"));
+
+        private static void WriteScriptFile(Dictionary<string, object> p, string scriptPath, string content, bool typesAreKnown = true)
         {
             if (!scriptPath.StartsWith("Assets/"))
                 scriptPath = "Assets/" + scriptPath;
 
             RefuseOverwrite(p, scriptPath, content);
+            RefuseUncompilable(typesAreKnown, content);
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))

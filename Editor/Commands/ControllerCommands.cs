@@ -69,6 +69,7 @@ namespace UnityMcpPro
             string scriptContent = GenerateCharacterMovementScript(className, speed, jumpHeight, gravity);
             RefuseOverwrite(p, scriptPath, scriptContent,
                 "To reuse the script on another object, use attach_script and update_component.");
+            RefuseUncompilable(scriptContent);
 
             // Add CharacterController if not present
             var cc = go.GetComponent<CharacterController>();
@@ -193,6 +194,7 @@ public class {className} : MonoBehaviour
             string scriptContent = GenerateFPSControllerScript(className, moveSpeed, lookSensitivity, sprintMultiplier);
             RefuseOverwrite(p, scriptPath, scriptContent,
                 "To reuse the script on another object, use attach_script and update_component.");
+            RefuseUncompilable(scriptContent);
 
             // Add CharacterController if not present
             var cc = go.GetComponent<CharacterController>();
@@ -408,6 +410,7 @@ public class {className} : MonoBehaviour
             string scriptContent = GenerateTPSControllerScript(className, moveSpeed, rotationSpeed, cameraDistance);
             RefuseOverwrite(p, scriptPath, scriptContent,
                 "To reuse the script on another object, use attach_script and update_component.");
+            RefuseUncompilable(scriptContent);
 
             // Add CharacterController if not present
             var cc = go.GetComponent<CharacterController>();
@@ -622,6 +625,7 @@ public class {className} : MonoBehaviour
             string scriptContent = GeneratePlatformerControllerScript(className, moveSpeed, jumpForce, coyoteTime);
             RefuseOverwrite(p, scriptPath, scriptContent,
                 "To reuse the script on another object, use attach_script and update_component.");
+            RefuseUncompilable(scriptContent);
             if (go.GetComponent<Rigidbody>() != null || go.GetComponent<Collider>() != null || go.GetComponent<CharacterController>() != null)
                 throw new InvalidOperationException(
                     $"'{go.name}' has 3D physics components (Rigidbody/Collider/CharacterController); the platformer controller " +
@@ -739,9 +743,9 @@ public class {className} : MonoBehaviour
         float width = bounds.extents.x * 0.9f;
 
         // Cast three rays (center, left, right) for reliable ground detection
-        bool hitCenter = Physics2D.Raycast(origin, Vector2.down, groundCheckDistance, groundLayer);
-        bool hitLeft = Physics2D.Raycast(origin + Vector2.left * width, Vector2.down, groundCheckDistance, groundLayer);
-        bool hitRight = Physics2D.Raycast(origin + Vector2.right * width, Vector2.down, groundCheckDistance, groundLayer);
+        bool hitCenter = HitsGround(origin);
+        bool hitLeft = HitsGround(origin + Vector2.left * width);
+        bool hitRight = HitsGround(origin + Vector2.right * width);
 
         bool wasGrounded = _isGrounded;
         _isGrounded = hitCenter || hitLeft || hitRight;
@@ -753,6 +757,14 @@ public class {className} : MonoBehaviour
             if (wasGrounded == false)
                 _isJumping = false;
         }}
+    }}
+
+    private bool HitsGround(Vector2 origin)
+    {{
+        // The ray starts at the edge of the character's own collider, which is not the ground.
+        foreach (var hit in Physics2D.RaycastAll(origin, Vector2.down, groundCheckDistance, groundLayer))
+            if (hit.rigidbody != _rb && !hit.collider.isTrigger) return true;
+        return false;
     }}
 
     private void HandleTimers()
@@ -793,7 +805,11 @@ public class {className} : MonoBehaviour
 
         // Flip sprite direction
         if (input != 0f)
-            transform.localScale = new Vector3(Mathf.Sign(input), 1f, 1f);
+        {{
+            Vector3 scale = transform.localScale;
+            scale.x = Mathf.Abs(scale.x) * Mathf.Sign(input);
+            transform.localScale = scale;
+        }}
     }}
 
     private float GetMoveInput()

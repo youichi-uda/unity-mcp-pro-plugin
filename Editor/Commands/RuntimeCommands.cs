@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -326,20 +327,41 @@ public static class McpDynamicScript
             return CompileWithCodeDom(code);
         }
 
+        /// <summary>
+        /// The errors Unity would find in new scripts, as "CS0542: ...". Null when they can't be
+        /// checked, because no compiler was found. The scripts are only compiled, never loaded.
+        /// </summary>
+        internal static List<string> FindCompileErrors(string[] codes)
+        {
+            var roslyn = FindRoslyn(EditorApplication.applicationContentsPath);
+            if (!roslyn.HasValue) return null;
+            RunRoslyn(codes, roslyn.Value, "9.0", EditorUserBuildSettings.activeScriptCompilationDefines, out var errors);
+            return errors.Select(e => Regex.Match(e, @"error (CS\d+: .*)$")).Where(m => m.Success).Select(m => m.Groups[1].Value.Trim()).Distinct().ToList();
+        }
+
         private static Assembly CompileWithRoslyn(string code, RoslynInvocation roslyn)
         {
+            byte[] bytes = RunRoslyn(new[] { code }, roslyn, "latest", null, out var errors);
+            if (bytes == null) throw new InvalidOperationException("Compilation errors:\n" + string.Join("\n", errors));
+            return AssemblyCompat.LoadFromBytes(bytes);
+        }
+
+        /// <summary>Null, and the errors, when the code does not compile.</summary>
+        private static byte[] RunRoslyn(string[] codes, RoslynInvocation roslyn, string langVersion, string[] defines, out List<string> errors)
+        {
+            errors = new List<string>();
             // Use a per-call GUID subdirectory to avoid collisions between concurrent
             // execute_editor_script calls or a second call before a previous delete runs.
             var callDir    = Path.Combine(Path.GetTempPath(), "UnityMcpPro", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(callDir);
-            var sourceFile = Path.Combine(callDir, "McpDynamic.cs");
+
             // Unique assembly name per call: Unity 6000.6's assembly loading hands back the
             // already-loaded assembly for a repeated name, so every call after the first
             // silently re-ran the FIRST script ("McpDynamic" each time).
             var outputDll  = Path.Combine(callDir, "McpDynamic_" + Path.GetFileName(callDir) + ".dll");
             var rspFile    = Path.Combine(callDir, "McpDynamic.rsp");
 
-            File.WriteAllText(sourceFile, code);
+
 
             // Pass every compiler argument through a response file rather than the command
             // line. A real project resolves to hundreds of /reference: paths, which easily
@@ -350,12 +372,18 @@ public static class McpDynamicScript
             // process working directory set to callDir, avoiding spaces in its own path.
             var rsp = new StringBuilder();
             rsp.AppendLine("/target:library");
-            rsp.AppendLine("/langversion:latest");
+            rsp.AppendLine("/langversion:" + langVersion);
+            if (defines != null && defines.Length > 0) rsp.AppendLine("/define:" + string.Join(";", defines));
             rsp.AppendLine("/optimize-");
             rsp.AppendLine($"\"/out:{outputDll}\"");
             foreach (var r in GetReferences())
                 rsp.AppendLine($"\"/reference:{r}\"");
-            rsp.AppendLine($"\"{sourceFile}\"");
+            for (int i = 0; i < codes.Length; i++)
+            {
+                var sourceFile = Path.Combine(callDir, i == 0 ? "McpDynamic.cs" : $"McpDynamic{i}.cs");
+                File.WriteAllText(sourceFile, codes[i]);
+                rsp.AppendLine($"\"{sourceFile}\"");
+            }
             File.WriteAllText(rspFile, rsp.ToString());
 
             // Standalone csc.exe is invoked directly; the dotnet-hosted csc.dll needs the
@@ -395,7 +423,7 @@ public static class McpDynamicScript
                 if (exitCode != 0)
                 {
                     // Parse csc error lines: "file(line,col): error CS####: message"
-                    var errors = (stdout + "\n" + stderr)
+                    errors = (stdout + "\n" + stderr)
                         .Split('\n')
                         .Where(l => l.Contains(": error ") || l.Contains(": Error "))
                         .Select(l =>
@@ -407,11 +435,8 @@ public static class McpDynamicScript
                         })
                         .ToList();
 
-                    var message = errors.Count > 0
-                        ? "Compilation errors:\n" + string.Join("\n", errors)
-                        : $"Compilation failed (exit {exitCode}):\n{stdout}\n{stderr}".Trim();
-
-                    throw new InvalidOperationException(message);
+                    if (errors.Count == 0) errors.Add($"Compilation failed (exit {exitCode}):\n{stdout}\n{stderr}".Trim());
+                    return null;
                 }
 
                 bytes = File.ReadAllBytes(outputDll);
@@ -421,7 +446,7 @@ public static class McpDynamicScript
                 try { Directory.Delete(callDir, true); } catch { }
             }
 
-            return AssemblyCompat.LoadFromBytes(bytes);
+            return bytes;
         }
 
         private static Assembly CompileWithCodeDom(string code)
@@ -467,6 +492,9 @@ public static class McpDynamicScript
             foreach (var canvas in canvases)
             {
                 if (canvasName != null && !canvas.name.Equals(canvasName, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                // A canvas inside another one is listed with that one.
+                if (canvasName == null && canvas.transform.parent != null && canvas.transform.parent.GetComponentInParent<Canvas>() != null)
                     continue;
 
                 ScanUIElement(canvas.transform, canvas.name, typeFilter, elements);
@@ -516,14 +544,16 @@ public static class McpDynamicScript
                 if (inputField != null) { uiType = "input"; info["text"] = inputField.text; }
                 if (dropdown != null) { uiType = "dropdown"; info["value"] = dropdown.value; }
 
-                // Also check TMP components
-                var tmpText = go.GetComponent("TMP_Text");
+                // The same with TextMesh Pro, what Unity's own menu makes
+                var tmpInput = TmpComponent(go, "TMP_InputField");
+                var tmpDropdown = TmpComponent(go, "TMP_Dropdown");
+                var tmpText = TmpComponent(go, "TMP_Text");
+                if (tmpInput != null) { uiType = "input"; info["text"] = Member.Get(tmpInput, "text")?.ToString(); }
+                if (tmpDropdown != null) { uiType = "dropdown"; info["value"] = Member.Get(tmpDropdown, "value"); }
                 if (tmpText != null)
                 {
                     if (uiType == null) uiType = "text";
-                    var textProp = tmpText.GetType().GetProperty("text");
-                    if (textProp != null)
-                        info["text"] = textProp.GetValue(tmpText)?.ToString();
+                    info["text"] = Member.Get(tmpText, "text")?.ToString();
                 }
 
                 if (uiType != null)
@@ -541,6 +571,28 @@ public static class McpDynamicScript
             }
         }
 
+        private static readonly Dictionary<string, Type> _tmpTypes = new Dictionary<string, Type>();
+
+        /// <summary>By the real type: GetComponent("TMP_Text") does not find TextMeshProUGUI, which derives from it.</summary>
+        private static Component TmpComponent(GameObject go, string typeName)
+        {
+            if (!_tmpTypes.TryGetValue(typeName, out var type))
+                _tmpTypes[typeName] = type = AssemblyCompat.GetAssemblies().Select(a => a.GetType("TMPro." + typeName)).FirstOrDefault(t => t != null);
+            return type == null ? null : go.GetComponent(type);
+        }
+
+        /// <summary>The label of a button; null when it has none.</summary>
+        private static string ButtonText(Button button)
+        {
+            foreach (var t in button.GetComponentsInChildren<Transform>(!button.gameObject.activeInHierarchy))
+            {
+                if (t.TryGetComponent<Text>(out var text)) return text.text;
+                var tmp = TmpComponent(t.gameObject, "TMP_Text");
+                if (tmp != null) return Member.Get(tmp, "text")?.ToString();
+            }
+            return null;
+        }
+
         private static object ClickButtonByText(Dictionary<string, object> p)
         {
             string searchText = GetStringParam(p, "text");
@@ -549,58 +601,40 @@ public static class McpDynamicScript
             if (string.IsNullOrEmpty(searchText))
                 throw new ArgumentException("text is required");
 
-            var buttons = FindObjectsByTypeCompat<Button>();
+            var labels = FindObjectsByTypeCompat(typeof(Button), true).Cast<Button>().Select(b => (button: b, text: ButtonText(b)?.Trim())).ToList();
+            var matches = labels.Where(l => l.text != null && (partial
+                ? l.text.IndexOf(searchText.Trim(), StringComparison.OrdinalIgnoreCase) >= 0
+                : l.text.Equals(searchText.Trim(), StringComparison.OrdinalIgnoreCase))).ToList();
+            // IsInteractable also looks at the CanvasGroups around it.
+            var usable = matches.Where(l => l.button.isActiveAndEnabled && l.button.IsInteractable()).ToList();
 
-            foreach (var button in buttons)
+            if (usable.Count == 0)
             {
-                if (!button.gameObject.activeInHierarchy || !button.interactable)
-                    continue;
-
-                string buttonText = null;
-
-                // Check legacy Text
-                var text = button.GetComponentInChildren<Text>();
-                if (text != null) buttonText = text.text;
-
-                // Check TMP
-                if (buttonText == null)
-                {
-                    var tmp = button.GetComponentInChildren(typeof(Component));
-                    // Search for TMP component
-                    foreach (var comp in button.GetComponentsInChildren<Component>())
-                    {
-                        if (comp != null && comp.GetType().Name.Contains("TMP_Text"))
-                        {
-                            var textProp = comp.GetType().GetProperty("text");
-                            if (textProp != null)
-                            {
-                                buttonText = textProp.GetValue(comp)?.ToString();
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                if (buttonText == null) continue;
-
-                bool match = partial
-                    ? buttonText.IndexOf(searchText, StringComparison.OrdinalIgnoreCase) >= 0
-                    : buttonText.Equals(searchText, StringComparison.OrdinalIgnoreCase);
-
-                if (match)
-                {
-                    button.onClick.Invoke();
-                    return new Dictionary<string, object>
-                    {
-                        { "success", true },
-                        { "buttonName", button.name },
-                        { "buttonText", buttonText },
-                        { "path", GetGameObjectPath(button.gameObject) }
-                    };
-                }
+                if (matches.Count > 0)
+                    throw new InvalidOperationException($"The button '{matches[0].text}' ({GetGameObjectPath(matches[0].button.gameObject)}) " +
+                        (matches[0].button.isActiveAndEnabled ? "is not interactable" : "is not active") + ", so a player could not click it; nothing was clicked");
+                var others = labels.Where(l => l.button.isActiveAndEnabled && !string.IsNullOrEmpty(l.text)).Select(l => $"'{l.text}'").Distinct().Take(20).ToList();
+                throw new ArgumentException($"No button found with text '{searchText}'. " +
+                    (others.Count > 0 ? $"Buttons with a text: {string.Join(", ", others)}" : "No active button has a text."));
             }
 
-            throw new ArgumentException($"No button found with text '{searchText}'");
+            var clicked = usable[0];
+            var result = new Dictionary<string, object>
+            {
+                { "success", true },
+                { "buttonName", clicked.button.name },
+                { "buttonText", clicked.text },
+                { "path", GetGameObjectPath(clicked.button.gameObject) }
+            };
+            var notes = new List<string>();
+            if (usable.Count > 1)
+                notes.Add($"{usable.Count} buttons have this text, and the first one was clicked. The others: {string.Join(", ", usable.Skip(1).Take(5).Select(l => GetGameObjectPath(l.button.gameObject)))}");
+            if (!EditorApplication.isPlaying)
+                notes.Add("The game is not running (play_scene starts it). Outside Play Mode only listeners set to 'Editor And Runtime' react to a click.");
+            if (notes.Count > 0) result["warning"] = string.Join(" ", notes);
+
+            clicked.button.onClick.Invoke();
+            return result;
         }
 #endif
 

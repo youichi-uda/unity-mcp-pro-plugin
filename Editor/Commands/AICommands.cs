@@ -39,6 +39,7 @@ namespace UnityMcpPro
                 return $"The project already has a {className} class in another file. It was kept and {scriptPath} was not written, " +
                        $"so it does not use the {values} of this call. Set them on the component.";
 
+            RefuseUncompilable(content);
             Directory.CreateDirectory(Path.GetDirectoryName(fullPath));
             File.WriteAllText(fullPath, content);
             AssetDatabase.Refresh();
@@ -104,6 +105,7 @@ namespace UnityMcpPro
             string content = RenameTypes(GenerateStateMachineScript(states, initialState), names);
             RefuseTakenTypeNames(names.Values, scriptPath);
             RefuseOverwrite(p, scriptPath, content);
+            RefuseUncompilable(content);
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
@@ -308,7 +310,7 @@ namespace UnityMcpPro
             string name = GetStringParam(p, "name", "WaypointPath");
             string[] waypointStrs = GetStringListParam(p, "waypoints");
             bool loop = GetBoolParam(p, "loop", true);
-            string color = GetStringParam(p, "color", "green");
+            Color color = ParseNamedColor(GetStringParam(p, "color", "green"));
 
             if (waypointStrs == null || waypointStrs.Length == 0)
                 throw new ArgumentException("At least one waypoint position is required");
@@ -355,7 +357,9 @@ namespace UnityMcpPro
             return result;
         }
 
-        private static string GenerateWaypointPathScript(bool loop, string color)
+
+
+        private static string GenerateWaypointPathScript(bool loop, Color color)
         {
             var sb = new StringBuilder();
 
@@ -371,7 +375,7 @@ namespace UnityMcpPro
             sb.AppendLine("    #region Fields");
             sb.AppendLine();
             sb.AppendLine($"    [SerializeField] private bool loop = {(loop ? "true" : "false")};");
-            sb.AppendLine($"    [SerializeField] private Color gizmoColor = Color.{color};");
+            sb.AppendLine($"    [SerializeField] private Color gizmoColor = {ColorCode(color)};");
             sb.AppendLine("    [SerializeField] private float gizmoSphereRadius = 0.3f;");
             sb.AppendLine();
             sb.AppendLine("    private List<Transform> _waypoints = new List<Transform>();");
@@ -546,6 +550,11 @@ namespace UnityMcpPro
                         "nothing was changed. Move or rename that file first.");
             }
 
+            // The agent script does not compile without a WaypointPath, so it is written along when there is none.
+            string waypointContent = File.Exists(waypointFile) || waypointType != null ? null : GenerateWaypointPathScript(true, Color.cyan);
+            if (waypointContent == null) RefuseUncompilable(content);
+            else RefuseUncompilable(content, waypointContent);
+
             // Add NavMeshAgent if not present
             var agent = go.GetComponent<NavMeshAgent>();
             if (agent == null)
@@ -564,15 +573,10 @@ namespace UnityMcpPro
 
             File.WriteAllText(fullPath, content);
 
-            // Ensure WaypointPath.cs exists (AIAgent depends on it)
-            string waypointScriptPath = "Assets/Scripts/AI/WaypointPath.cs";
-            string waypointFullPath = Path.Combine(ProjectRoot, waypointScriptPath);
-            if (!File.Exists(waypointFullPath) && !HasType("WaypointPath"))
+            if (waypointContent != null)
             {
-                string waypointDir = Path.GetDirectoryName(waypointFullPath);
-                if (!Directory.Exists(waypointDir))
-                    Directory.CreateDirectory(waypointDir);
-                File.WriteAllText(waypointFullPath, GenerateWaypointPathScript(true, "cyan"));
+                Directory.CreateDirectory(Path.GetDirectoryName(waypointFile));
+                File.WriteAllText(waypointFile, waypointContent);
             }
 
             AssetDatabase.Refresh();
@@ -628,6 +632,8 @@ namespace UnityMcpPro
             sb.AppendLine($"    [SerializeField] private float detectionRange = {detectionRange}f;");
             sb.AppendLine($"    [SerializeField] private float fieldOfView = {fieldOfView}f;");
             sb.AppendLine("    [SerializeField] private LayerMask detectionMask = ~0;");
+            sb.AppendLine("    [Tooltip(\"What blocks the view. Take out layers that can be seen through.\")]");
+            sb.AppendLine("    [SerializeField] private LayerMask obstacleMask = ~0;");
             sb.AppendLine("    [SerializeField] private string playerTag = \"Player\";");
             sb.AppendLine();
             sb.AppendLine("    [Header(\"Movement\")]");
@@ -719,7 +725,8 @@ namespace UnityMcpPro
             sb.AppendLine("            return;");
             sb.AppendLine("        }");
             sb.AppendLine();
-            sb.AppendLine("        if (patrolPath == null) return;");
+            sb.AppendLine("        // The path to the last waypoint may still be on its way.");
+            sb.AppendLine("        if (patrolPath == null || _agent.pathPending) return;");
             sb.AppendLine();
             sb.AppendLine("        if (!_agent.hasPath || _agent.remainingDistance <= waypointReachedDistance)");
             sb.AppendLine("        {");
@@ -741,7 +748,7 @@ namespace UnityMcpPro
             sb.AppendLine("            _loseSightTimer += Time.deltaTime;");
             sb.AppendLine("            _agent.SetDestination(_lastKnownPosition);");
             sb.AppendLine();
-            sb.AppendLine("            if (_loseSightTimer >= LoseSightDelay || _agent.remainingDistance <= waypointReachedDistance)");
+            sb.AppendLine("            if (_loseSightTimer >= LoseSightDelay || (!_agent.pathPending && _agent.remainingDistance <= waypointReachedDistance))");
             sb.AppendLine("            {");
             sb.AppendLine("                onPlayerLost?.Invoke();");
             sb.AppendLine("                if (patrolPath != null)");
@@ -760,7 +767,7 @@ namespace UnityMcpPro
             sb.AppendLine("            return;");
             sb.AppendLine("        }");
             sb.AppendLine();
-            sb.AppendLine("        if (!_agent.hasPath || _agent.remainingDistance <= waypointReachedDistance)");
+            sb.AppendLine("        if (!_agent.pathPending && (!_agent.hasPath || _agent.remainingDistance <= waypointReachedDistance))");
             sb.AppendLine("            SetState(AIState.Patrol);");
             sb.AppendLine("    }");
             sb.AppendLine();
@@ -782,7 +789,7 @@ namespace UnityMcpPro
             sb.AppendLine();
             sb.AppendLine("            if (angle <= fieldOfView * 0.5f)");
             sb.AppendLine("            {");
-            sb.AppendLine("                if (!Physics.Linecast(transform.position + Vector3.up, col.transform.position + Vector3.up, ~detectionMask))");
+            sb.AppendLine("                if (CanSee(col))");
             sb.AppendLine("                {");
             sb.AppendLine("                    _detectedPlayer = col.transform;");
             sb.AppendLine();
@@ -793,6 +800,16 @@ namespace UnityMcpPro
             sb.AppendLine("                }");
             sb.AppendLine("            }");
             sb.AppendLine("        }");
+            sb.AppendLine("    }");
+            sb.AppendLine();
+            sb.AppendLine("    private bool CanSee(Collider target)");
+            sb.AppendLine("    {");
+            sb.AppendLine("        Vector3 from = transform.position + Vector3.up;");
+            sb.AppendLine("        Vector3 way = target.transform.position + Vector3.up - from;");
+            sb.AppendLine("        foreach (var hit in Physics.RaycastAll(from, way, way.magnitude, obstacleMask, QueryTriggerInteraction.Ignore))");
+            sb.AppendLine("            if (!hit.transform.IsChildOf(transform) && !hit.transform.IsChildOf(target.transform) && !hit.collider.CompareTag(playerTag))");
+            sb.AppendLine("                return false;");
+            sb.AppendLine("        return true;");
             sb.AppendLine("    }");
             sb.AppendLine();
             sb.AppendLine("    #endregion");
