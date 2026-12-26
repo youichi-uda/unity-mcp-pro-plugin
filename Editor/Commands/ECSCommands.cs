@@ -499,7 +499,7 @@ namespace UnityMcpPro
                 Directory.CreateDirectory(dir);
 
             File.WriteAllText(fullPath, content);
-            AssetDatabase.Refresh();
+            AssetRefresh.Scripts(fullPath);
         }
     }
 }

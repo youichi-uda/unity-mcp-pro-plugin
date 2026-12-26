@@ -150,7 +150,7 @@ namespace UnityMcpPro
                 Directory.CreateDirectory(dir);
 
             File.WriteAllText(fullPath, content);
-            AssetDatabase.Refresh();
+            AssetRefresh.Scripts(fullPath);
 
             return Success($"Script created at {path}");
         }
@@ -176,7 +176,7 @@ namespace UnityMcpPro
                 // Full replacement
                 bool marked = File.ReadAllBytes(fullPath).Take(3).SequenceEqual(new byte[] { 0xEF, 0xBB, 0xBF });
                 File.WriteAllText(fullPath, fullContent, new UTF8Encoding(marked));
-                AssetDatabase.Refresh();
+                AssetRefresh.Scripts(fullPath);
                 return Success($"Script replaced: {path}");
             }
 
@@ -223,7 +223,7 @@ namespace UnityMcpPro
                     throw new ArgumentException($"{path} is saved as {encoding.WebName}, which can't hold all the letters of the new text; nothing was changed. Save the file as UTF-8 first (edit_script with content does that).");
 
                 File.WriteAllText(fullPath, content, encoding);
-                AssetDatabase.Refresh();
+                AssetRefresh.Scripts(fullPath);
 
                 var result = new Dictionary<string, object>
                 {
@@ -255,10 +255,12 @@ namespace UnityMcpPro
 
             var go = FindGameObject(goPath);
 
-            // Force refresh to ensure script is compiled
-            AssetDatabase.Refresh();
+            // Take up a script that was written outside of Unity
+            if (!EditorApplication.isCompiling) AssetRefresh.Scripts();
 
             var script = AssetDatabase.LoadAssetAtPath<MonoScript>(scriptPath);
+            if (script == null && AssetRefresh.Compiling && File.Exists(Path.Combine(ProjectRoot, scriptPath)))
+                throw new ArgumentException($"Script class not yet compiled: {scriptPath}. Unity is still compiling. Wait until get_play_state reports isCompiling=false, then try again.");
             if (script == null)
                 throw new ArgumentException($"Script not found: {scriptPath}");
 

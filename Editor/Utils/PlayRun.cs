@@ -44,7 +44,7 @@ namespace UnityMcpPro
 
             if (EditorApplication.isPlaying) { Begin(kind, parameters); return; }
 
-            if (EditorApplication.isCompiling || EditorApplication.isUpdating)
+            if (AssetRefresh.Busy)
                 throw new InvalidOperationException("Scripts are compiling or assets are importing, so Play Mode can't start yet. Try again in a moment.");
             if (EditorUtility.scriptCompilationFailed)
                 throw new InvalidOperationException("Play Mode can't start while scripts have compile errors. See get_compilation_errors.");

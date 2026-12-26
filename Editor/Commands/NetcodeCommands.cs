@@ -365,7 +365,7 @@ namespace UnityMcpPro
                 Directory.CreateDirectory(dir);
 
             File.WriteAllText(fullPath, sb.ToString());
-            AssetDatabase.Refresh();
+            AssetRefresh.Scripts(fullPath);
 
             return new Dictionary<string, object>
             {

@@ -99,7 +99,7 @@ namespace UnityMcpPro
                 if (!System.IO.Directory.Exists(System.IO.Path.Combine(Application.dataPath, "Localization/Tables")))
                 {
                     System.IO.Directory.CreateDirectory(System.IO.Path.Combine(Application.dataPath, "Localization/Tables"));
-                    AssetDatabase.Refresh();
+                    AssetRefresh.Asset(savePath);
                 }
 
                 try

@@ -654,7 +654,7 @@ namespace UnityMcpPro
             {
                 const string folder = "Assets/Unity.VisualScripting.Generated/Variables/Resources";
                 System.IO.Directory.CreateDirectory(System.IO.Path.Combine(Application.dataPath, "..", folder));
-                AssetDatabase.Refresh();
+                AssetRefresh.Asset(folder);
                 AssetDatabase.CreateAsset(asset, folder + "/ApplicationVariables.asset");
             }
             EditorUtility.SetDirty(asset);

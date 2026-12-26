@@ -311,7 +311,7 @@ namespace UnityMcpPro
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
             Directory.CreateDirectory(Path.GetDirectoryName(fullPath));
             File.WriteAllText(fullPath, code);
-            AssetDatabase.Refresh();
+            AssetRefresh.Scripts(fullPath);
 
             var result = new Dictionary<string, object>
             {

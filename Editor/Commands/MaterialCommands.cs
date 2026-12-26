@@ -67,7 +67,7 @@ namespace UnityMcpPro
             if (!string.IsNullOrEmpty(dir) && !AssetDatabase.IsValidFolder(dir))
             {
                 System.IO.Directory.CreateDirectory(dir);
-                AssetDatabase.Refresh();
+                AssetRefresh.Asset(dir);
             }
 
             AssetDatabase.CreateAsset(mat, path);
@@ -265,15 +265,7 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(path))
                 throw new ArgumentException("path is required");
 
-            // Unity loads nothing from outside these folders.
-            path = path.Replace('\\', '/');
-            if (path.StartsWith(ProjectRoot + "/", StringComparison.OrdinalIgnoreCase)) path = path.Substring(ProjectRoot.Length + 1);
-            if (path.Contains(":"))
-                throw new ArgumentException($"{path} is outside the project. Use a path such as Assets/Shaders/Glow.shader. Nothing was created.");
-            if (!path.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) && !path.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase))
-                path = "Assets/" + path.TrimStart('/');
-            if (!path.EndsWith(".shader"))
-                path += ".shader";
+            path = AssetPathOf(path, ".shader");
 
             string shaderName = System.IO.Path.GetFileNameWithoutExtension(path);
             string content;
@@ -304,7 +296,7 @@ namespace UnityMcpPro
                 System.IO.Directory.CreateDirectory(dir);
 
             System.IO.File.WriteAllText(path, content);
-            AssetDatabase.Refresh();
+            AssetRefresh.Asset(path);
 
             var result = new Dictionary<string, object>
             {

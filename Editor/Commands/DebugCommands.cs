@@ -27,7 +27,7 @@ namespace UnityMcpPro
             {
                 { "isPlaying", EditorApplication.isPlaying },
                 { "isPaused", EditorApplication.isPaused },
-                { "isCompiling", EditorApplication.isCompiling },
+                { "isCompiling", AssetRefresh.Compiling },
                 { "timeSinceStartup", EditorApplication.timeSinceStartup },
                 { "gameTime", Application.isPlaying ? Time.time : 0f },
                 { "timeScale", Time.timeScale },

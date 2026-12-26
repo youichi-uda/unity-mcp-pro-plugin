@@ -38,8 +38,7 @@ namespace UnityMcpPro
             string typeReference = CodeName(targetType);
 
             string scriptPath = GetStringParam(p, "script_path", $"Assets/Editor/{className}Editor.cs");
-            if (!scriptPath.EndsWith(".cs"))
-                scriptPath += ".cs";
+            scriptPath = AssetPathOf(scriptPath, ".cs");
 
             // Get field customizations
             var fieldsList = p.ContainsKey("fields") ? p["fields"] as List<object> : null;
@@ -221,7 +220,7 @@ namespace UnityMcpPro
                 Directory.CreateDirectory(dir);
 
             File.WriteAllText(fullPath, sb.ToString());
-            AssetDatabase.Refresh();
+            AssetRefresh.Scripts(fullPath);
 
             var result = new Dictionary<string, object>
             {
@@ -258,8 +257,7 @@ namespace UnityMcpPro
             string menuPath = GetStringParam(p, "menu_path", $"Window/{title}");
             string sizeStr = GetStringParam(p, "size", "400,300");
 
-            if (!scriptPath.EndsWith(".cs"))
-                scriptPath += ".cs";
+            scriptPath = AssetPathOf(scriptPath, ".cs");
 
             string windowClass = ClassNameOf(scriptPath);
             RefuseTakenTypeNames(new[] { windowClass }, scriptPath);
@@ -419,7 +417,7 @@ namespace UnityMcpPro
                 Directory.CreateDirectory(dir);
 
             File.WriteAllText(fullPath, sb.ToString());
-            AssetDatabase.Refresh();
+            AssetRefresh.Scripts(fullPath);
 
             var result = new Dictionary<string, object>
             {
@@ -576,8 +574,7 @@ namespace UnityMcpPro
             string layout = GetStringParam(p, "layout", "single_line");
             string[] fields = GetStringListParam(p, "fields");
 
-            if (!scriptPath.EndsWith(".cs"))
-                scriptPath += ".cs";
+            scriptPath = AssetPathOf(scriptPath, ".cs");
 
             var sb = new StringBuilder();
             sb.AppendLine("using UnityEditor;");
@@ -718,7 +715,7 @@ namespace UnityMcpPro
                 Directory.CreateDirectory(dir);
 
             File.WriteAllText(fullPath, sb.ToString());
-            AssetDatabase.Refresh();
+            AssetRefresh.Scripts(fullPath);
 
             var result = new Dictionary<string, object>
             {
@@ -763,8 +760,7 @@ namespace UnityMcpPro
             string createButtonText = GetStringParam(p, "create_button_text", "Create");
             string otherButtonText = GetStringParam(p, "other_button_text");
 
-            if (!scriptPath.EndsWith(".cs"))
-                scriptPath += ".cs";
+            scriptPath = AssetPathOf(scriptPath, ".cs");
 
             string wizardClass = ClassNameOf(scriptPath);
             RefuseTakenTypeNames(new[] { wizardClass }, scriptPath);
@@ -843,7 +839,7 @@ namespace UnityMcpPro
                 Directory.CreateDirectory(dir);
 
             File.WriteAllText(fullPath, sb.ToString());
-            AssetDatabase.Refresh();
+            AssetRefresh.Scripts(fullPath);
 
             var result = new Dictionary<string, object>
             {

@@ -35,7 +35,7 @@ namespace UnityMcpPro
 
         private static object RunTests(Dictionary<string, object> p)
         {
-            if (EditorApplication.isCompiling || EditorApplication.isUpdating)
+            if (AssetRefresh.Busy)
                 throw new InvalidOperationException("Scripts are compiling / assets are importing, so the tests would run with the old code. " +
                     "Wait until get_play_state reports isCompiling=false, then call run_unity_tests again.");
             if (EditorUtility.scriptCompilationFailed)

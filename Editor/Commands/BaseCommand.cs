@@ -112,6 +112,21 @@ namespace UnityMcpPro
         /// <summary>The folder that holds Assets. Not a Replace: the project can be inside another folder named Assets.</summary>
         protected static string ProjectRoot => Application.dataPath.Substring(0, Application.dataPath.Length - "/Assets".Length);
 
+        /// <summary>
+        /// The path of a file to write as Unity names it: "Editor/Tool" is Assets/Editor/Tool.cs. Unity loads
+        /// nothing from outside Assets and Packages.
+        /// </summary>
+        public static string AssetPathOf(string path, string extension)
+        {
+            path = path.Replace('\\', '/');
+            if (path.StartsWith(ProjectRoot + "/", StringComparison.OrdinalIgnoreCase)) path = path.Substring(ProjectRoot.Length + 1);
+            if (path.Contains(":"))
+                throw new ArgumentException($"{path} is outside the project. Use a path such as Assets/Folder/Name{extension}. Nothing was created.");
+            if (path.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase)) path = "Assets/" + path.Substring("Assets/".Length);
+            else if (!path.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase)) path = "Assets/" + path.TrimStart('/');
+            return path.EndsWith(extension) ? path : path + extension;
+        }
+
         protected static void ThrowIfPlaying(string commandName)
         {
             if (EditorApplication.isPlaying)
@@ -178,7 +193,7 @@ namespace UnityMcpPro
         {
             // The commands put Assets/ in front of a path that lacks it, so compare them that way.
             scriptPaths = scriptPaths.Select(path => System.IO.Path.GetFullPath(System.IO.Path.Combine(ProjectRoot,
-                path.StartsWith("Assets/") ? path : "Assets/" + path))).ToArray();
+                AssetPathOf(path, ".cs")))).ToArray();
             string replaced = string.Join("\n", scriptPaths
                 .Where(System.IO.File.Exists).Select(System.IO.File.ReadAllText));
             var names = typeNames.ToList();
@@ -195,7 +210,7 @@ namespace UnityMcpPro
                         "get this one instead; nothing was written. Use another file name.");
 
                 // Written by an earlier command and not compiled yet, so no assembly has it.
-                string other = !_written.TryGetValue(name, out var paths) ? null : paths.Except(scriptPaths, StringComparer.OrdinalIgnoreCase)
+                string other = (_written.TryGetValue(name, out var paths) ? paths : Enumerable.Empty<string>()).Union(AssetRefresh.NotCompiled).Except(scriptPaths, StringComparer.OrdinalIgnoreCase)
                     .FirstOrDefault(file => System.IO.File.Exists(file) && Declares(System.IO.File.ReadAllText(file), name));
                 if (other != null)
                     throw new InvalidOperationException($"{other.Substring(ProjectRoot.Length + 1).Replace('\\', '/')} already declares '{name}'; nothing was written, because a second one " +
@@ -225,13 +240,13 @@ namespace UnityMcpPro
 
         protected static void RefuseUncompilableAt(string scriptPath, bool typesAreKnown, params string[] codes)
         {
-            if (!scriptPath.StartsWith("Assets/")) scriptPath = "Assets/" + scriptPath;
+            scriptPath = AssetPathOf(scriptPath, ".cs");
             var assembly = CustomAssemblyOf(scriptPath, out string definition);
             var errors = RuntimeCommands.FindCompileErrors(codes, assembly);
             if (errors == null) return;
 
             // What an earlier command wrote may not be compiled yet, and then nothing knows its types.
-            bool complete = typesAreKnown && !_beforeWriting.Any(w => TextOrNull(w.Key) != w.Value) && !EditorApplication.isCompiling && !EditorUtility.scriptCompilationFailed;
+            bool complete = typesAreKnown && !_beforeWriting.Any(w => TextOrNull(w.Key) != w.Value) && !AssetRefresh.Compiling && AssetRefresh.NotCompiled.Count == 0 && !EditorUtility.scriptCompilationFailed;
             errors = errors.Where(e => IsOwnError(int.Parse(e.Substring(2, 4)), complete, assembly != null)).ToList();
             if (errors.Count > 0)
                 throw new ArgumentException("The script made from these arguments would not compile, and that would stop every script in the project; nothing was written. " +

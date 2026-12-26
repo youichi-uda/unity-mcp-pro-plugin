@@ -42,7 +42,7 @@ namespace UnityMcpPro
             RefuseUncompilableAt(scriptPath, content);
             Directory.CreateDirectory(Path.GetDirectoryName(fullPath));
             File.WriteAllText(fullPath, content);
-            AssetDatabase.Refresh();
+            AssetRefresh.Scripts(fullPath);
             return null;
         }
 
@@ -113,7 +113,7 @@ namespace UnityMcpPro
                 Directory.CreateDirectory(dir);
 
             File.WriteAllText(fullPath, content);
-            AssetDatabase.Refresh();
+            AssetRefresh.Scripts(fullPath);
 
             return new Dictionary<string, object>
             {
@@ -579,7 +579,7 @@ namespace UnityMcpPro
                 File.WriteAllText(waypointFile, waypointContent);
             }
 
-            AssetDatabase.Refresh();
+            AssetRefresh.Scripts(fullPath, waypointFile);
 
             var result = new Dictionary<string, object>
             {

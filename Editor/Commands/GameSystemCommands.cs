@@ -55,7 +55,7 @@ namespace UnityMcpPro
                 Directory.CreateDirectory(dir);
 
             File.WriteAllText(fullPath, content);
-            AssetDatabase.Refresh();
+            AssetRefresh.Scripts(fullPath);
 
             var result = new Dictionary<string, object>
             {
@@ -352,7 +352,7 @@ namespace UnityMcpPro
             string itemDataFullPath = Path.Combine(ProjectRoot, itemDataPath);
             File.WriteAllText(itemDataFullPath, itemDataContent);
 
-            AssetDatabase.Refresh();
+            AssetRefresh.Scripts(fullPath, itemDataFullPath);
 
             return new Dictionary<string, object>
             {
@@ -734,7 +734,7 @@ namespace UnityMcpPro
                 Directory.CreateDirectory(dir);
 
             File.WriteAllText(fullPath, content);
-            AssetDatabase.Refresh();
+            AssetRefresh.Scripts(fullPath);
 
             var result = new Dictionary<string, object>
             {
@@ -1112,7 +1112,7 @@ namespace UnityMcpPro
             string systemFullPath = Path.Combine(ProjectRoot, scriptPath);
             File.WriteAllText(systemFullPath, systemContent);
 
-            AssetDatabase.Refresh();
+            AssetRefresh.Scripts(systemFullPath, nodeFullPath);
 
             return new Dictionary<string, object>
             {
@@ -1438,7 +1438,7 @@ namespace UnityMcpPro
                 Directory.CreateDirectory(dir);
 
             File.WriteAllText(fullPath, content);
-            AssetDatabase.Refresh();
+            AssetRefresh.Scripts(fullPath);
 
             var result = new Dictionary<string, object>
             {

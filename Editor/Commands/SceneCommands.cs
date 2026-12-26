@@ -114,7 +114,7 @@ namespace UnityMcpPro
             if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir))
             {
                 System.IO.Directory.CreateDirectory(dir);
-                AssetDatabase.Refresh();
+                AssetRefresh.Asset(dir);
             }
 
             var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
@@ -224,7 +224,7 @@ namespace UnityMcpPro
 
             // Unity silently drops a Play request made while scripts compile or assets
             // import, so the old "Entering Play Mode" reply was a lie in that case.
-            if (EditorApplication.isCompiling || EditorApplication.isUpdating)
+            if (AssetRefresh.Busy)
                 throw new System.InvalidOperationException(
                     "Scripts are compiling / assets are importing; Play Mode can't start yet. " +
                     "Wait until get_play_state reports isCompiling=false, then call play_scene again.");

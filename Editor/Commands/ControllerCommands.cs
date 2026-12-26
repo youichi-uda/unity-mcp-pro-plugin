@@ -32,7 +32,7 @@ namespace UnityMcpPro
                 Directory.CreateDirectory(dir);
 
             File.WriteAllText(fullPath, content);
-            AssetDatabase.Refresh();
+            AssetRefresh.Scripts(fullPath);
         }
 
         private static string GetScriptPath(Dictionary<string, object> p, string defaultPath)

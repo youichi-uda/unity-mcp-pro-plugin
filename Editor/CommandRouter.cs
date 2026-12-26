@@ -120,7 +120,12 @@ namespace UnityMcpPro
             var thread = System.Threading.Thread.CurrentThread;
             var culture = thread.CurrentCulture;
             thread.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
-            try { return handler(WithoutNulls(parameters)); }
+            try
+            {
+                var result = handler(WithoutNulls(parameters));
+                AssetRefresh.AddNote(result);
+                return result;
+            }
             catch
             {
                 // A command that fails halfway leaves nothing of it in the scene.

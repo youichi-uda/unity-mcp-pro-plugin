@@ -112,8 +112,9 @@ namespace UnityMcpPro
         private static object RefreshAssetDb(Dictionary<string, object> p)
         {
             ThrowIfPlaying("refresh_asset_db");
-            AssetDatabase.Refresh();
-            return Success("AssetDatabase refreshed");
+            bool wait = EditorApplication.isCompiling;
+            AssetRefresh.Scripts(Application.dataPath);
+            return Success(wait ? "The AssetDatabase is refreshed when Unity has finished compiling" : "AssetDatabase refreshed");
         }
         private static object ExecuteMenuItem(Dictionary<string, object> p)
         {

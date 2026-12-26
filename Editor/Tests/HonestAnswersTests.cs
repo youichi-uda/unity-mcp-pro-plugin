@@ -199,6 +199,18 @@ namespace UnityMcpPro.Tests
             Assert.AreEqual(guid, VisualScriptCommands.GuidOf(guid.ToString()));
         }
 
+        [TestCase("Editor/Tool", "Assets/Editor/Tool.cs")]
+        [TestCase("Assets/Tool.cs", "Assets/Tool.cs")]
+        [TestCase("/Tool.cs", "Assets/Tool.cs")]
+        [TestCase("Packages/com.my.tools/Tool", "Packages/com.my.tools/Tool.cs")]
+        public void AssetPathOf_IsInsideAssetsOrPackages(string path, string expected)
+        {
+            Assert.AreEqual(expected, BaseCommand.AssetPathOf(path, ".cs"));
+            if (expected.StartsWith("Assets/"))
+                Assert.AreEqual(expected, BaseCommand.AssetPathOf(Path.Combine(Path.GetDirectoryName(Application.dataPath), expected), ".cs"));
+            Assert.Throws<ArgumentException>(() => BaseCommand.AssetPathOf("Q:/Other/Tool.cs", ".cs"));
+        }
+
         private static void WritePackage(string file, params (string name, string content)[] entries)
         {
             using (var gzip = new GZipStream(File.Create(file), CompressionMode.Compress))
