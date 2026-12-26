@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Tilemaps;
@@ -287,14 +288,17 @@ namespace UnityMcpPro
 
             // Add source objects (folders or sprites)
             var packables = new List<UnityEngine.Object>();
+            var notFound = new List<object>();
             foreach (var source in sources)
             {
                 var obj = AssetDatabase.LoadMainAssetAtPath(source);
                 if (obj != null)
                     packables.Add(obj);
                 else
-                    Debug.LogWarning($"[MCP] SpriteAtlas source not found: {source}");
+                    notFound.Add(source);
             }
+            if (packables.Count == 0 && notFound.Count > 0)
+                throw new ArgumentException($"None of the sources exist: {string.Join(", ", notFound)}. Pass folders or sprites as asset paths, such as Assets/Sprites. Nothing was created.");
 
             if (packables.Count > 0)
 #pragma warning disable CS0618 // SpriteAtlas V1 is obsolete in Unity 7, still functional
@@ -319,19 +323,26 @@ namespace UnityMcpPro
             AssetDatabase.CreateAsset(atlas, path);
             AssetDatabase.SaveAssets();
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "path", path },
                 { "sourcesAdded", packables.Count },
                 { "includeInBuild", includeInBuild }
             };
+            if (notFound.Count > 0)
+            {
+                result["notFound"] = notFound;
+                result["warning"] = $"These sources do not exist and are not in the atlas: {string.Join(", ", notFound)}.";
+            }
+            return result;
         }
 
         private static object Add2DCollider(Dictionary<string, object> p)
         {
             string targetPath = GetStringParam(p, "target");
             string type = GetStringParam(p, "type");
+            string bodyNote = null;
             bool isTrigger = GetBoolParam(p, "is_trigger");
             string sizeStr = GetStringParam(p, "size");
             float radius = GetFloatParam(p, "radius", -1f);
@@ -350,13 +361,7 @@ namespace UnityMcpPro
                 case "box2d":
                     var box = Undo.AddComponent<BoxCollider2D>(go);
                     if (!string.IsNullOrEmpty(sizeStr))
-                    {
-                        var parts = sizeStr.Split(',');
-                        if (parts.Length >= 2)
-                            box.size = new Vector2(
-                                float.Parse(parts[0].Trim(), System.Globalization.CultureInfo.InvariantCulture),
-                                float.Parse(parts[1].Trim(), System.Globalization.CultureInfo.InvariantCulture));
-                    }
+                        box.size = TypeParser.ParseVector2(sizeStr);
                     collider = box;
                     break;
 
@@ -377,18 +382,20 @@ namespace UnityMcpPro
                 case "capsule2d":
                     var capsule = Undo.AddComponent<CapsuleCollider2D>(go);
                     if (!string.IsNullOrEmpty(sizeStr))
-                    {
-                        var parts = sizeStr.Split(',');
-                        if (parts.Length >= 2)
-                            capsule.size = new Vector2(
-                                float.Parse(parts[0].Trim(), System.Globalization.CultureInfo.InvariantCulture),
-                                float.Parse(parts[1].Trim(), System.Globalization.CultureInfo.InvariantCulture));
-                    }
+                        capsule.size = TypeParser.ParseVector2(sizeStr);
                     collider = capsule;
                     break;
 
                 case "composite2d":
+                    // Unity adds a Rigidbody2D with it, and a new one falls. A tilemap is ground.
+                    bool hadBody = go.GetComponent<Rigidbody2D>() != null;
                     collider = Undo.AddComponent<CompositeCollider2D>(go);
+                    var body = go.GetComponent<Rigidbody2D>();
+                    if (!hadBody && body != null)
+                    {
+                        if (go.GetComponent<UnityEngine.Tilemaps.Tilemap>() != null) body.bodyType = RigidbodyType2D.Static;
+                        bodyNote = $"added ({body.bodyType})";
+                    }
                     break;
 
                 default:
@@ -407,7 +414,7 @@ namespace UnityMcpPro
 #endif
             }
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "gameObject", go.name },
@@ -419,6 +426,41 @@ namespace UnityMcpPro
                 { "usedByComposite", collider.usedByComposite }
 #endif
             };
+            var warnings = new List<string>();
+            var ignored = new List<object>();
+            if (!string.IsNullOrEmpty(sizeStr) && !(collider is BoxCollider2D || collider is CapsuleCollider2D)) ignored.Add("size");
+            if (radius >= 0 && !(collider is CircleCollider2D)) ignored.Add("radius");
+            if (ignored.Count > 0)
+            {
+                result["ignored"] = ignored;
+                warnings.Add($"{string.Join(" and ", ignored)} was not used: a {collider.GetType().Name} has no such setting here.");
+            }
+            if (bodyNote != null)
+            {
+                result["rigidbody2D"] = bodyNote;
+                if (bodyNote.Contains("Dynamic"))
+                    warnings.Add("Unity added a Rigidbody2D with this collider, so the object falls in Play Mode. For ground, use setup_2d_physics with body_type Static.");
+            }
+            if (collider is CompositeCollider2D && !go.GetComponentsInChildren<Collider2D>(true).Any(IsMerged))
+                warnings.Add("A CompositeCollider2D has no shape of its own, and no other collider on this object or below it is part of it yet. " +
+                    "For one that is already there, set its " +
+#if UNITY_6000_0_OR_NEWER
+                    "compositeOperation to Merge" +
+#else
+                    "usedByComposite to true" +
+#endif
+                    " with update_component; for a new one, pass used_by_composite.");
+            if (warnings.Count > 0) result["warning"] = string.Join(" ", warnings);
+            return result;
+        }
+
+        private static bool IsMerged(Collider2D collider)
+        {
+#if UNITY_6000_0_OR_NEWER
+            return collider.compositeOperation != Collider2D.CompositeOperation.None;
+#else
+            return collider.usedByComposite;
+#endif
         }
 
         private static object Setup2DPhysics(Dictionary<string, object> p)
