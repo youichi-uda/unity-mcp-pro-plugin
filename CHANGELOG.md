@@ -31,6 +31,7 @@ A second pass over the same problem as 1.5.3: tools that answered "success" but 
 - `edit_script` keeps the text encoding of the file and reports `places_changed`.
 - `get_console_logs` finds errors that have many log lines after them. A refused MCP command no longer counts as an error of your project.
 - `click_button_by_text` and `find_ui_elements` find TextMesh Pro labels, and say when a button is not interactable or the game is not playing.
+- `execute_editor_script` returns what is in a list or dictionary instead of the name of its type, and compiler messages are in English on every system (on a Japanese Windows they were unreadable).
 - `call_method` starts coroutines, and marks the scene as changed when it runs in the editor.
 - Watches and test results survive the script reload when Play Mode starts. A single axis such as `position.y` can be watched.
 
