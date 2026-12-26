@@ -68,6 +68,7 @@ namespace UnityMcpPro
             if (camera == null)
                 throw new InvalidOperationException("Scene view camera not available");
 
+            SetUpCamera(sceneView);
             var rt = new RenderTexture(width, height, 24);
             var prevRT = camera.targetTexture;
             camera.targetTexture = rt;
@@ -98,10 +99,30 @@ namespace UnityMcpPro
             };
         }
 
+        /// <summary>The camera of a Scene view goes to its place when the view is drawn, which is later than this call.</summary>
+        private static void SetUpCamera(SceneView view)
+        {
+            var setUp = typeof(SceneView).GetMethod("SetupCamera", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, Type.EmptyTypes, null);
+            try { setUp?.Invoke(view, null); }
+            catch (TargetInvocationException) { }
+            var place = view.camera.transform;
+            place.SetPositionAndRotation(view.pivot - view.rotation * Vector3.forward * view.cameraDistance, view.rotation);
+        }
+
+        /// <summary>A side that is not given follows the shape of the Game view, so that nothing is stretched.</summary>
+        private static void ReadPictureSize(Dictionary<string, object> p, out int width, out int height)
+        {
+            var view = Handles.GetMainGameViewSize();
+            float shape = view.x >= 1 && view.y >= 1 ? view.x / view.y : 4f / 3f;
+            bool hasHeight = p.TryGetValue("height", out var given) && given != null;
+            height = GetIntParam(p, "height", 240);
+            width = GetIntParam(p, "width", hasHeight ? Mathf.Max(1, Mathf.RoundToInt(height * shape)) : 320);
+            if (!hasHeight) height = Mathf.Max(1, Mathf.RoundToInt(width / shape));
+        }
+
         private static object GetGameScreenshot(Dictionary<string, object> p)
         {
-            int width = GetIntParam(p, "width", 320);
-            int height = GetIntParam(p, "height", 240);
+            ReadPictureSize(p, out int width, out int height);
             string format = GetStringParam(p, "format", "jpg");
             int quality = GetIntParam(p, "quality", 75);
 
@@ -133,6 +154,8 @@ namespace UnityMcpPro
                 source = "game_camera";
             }
 
+            string stretched = Mathf.Abs((float)tex.width / tex.height * height / width - 1f) > 0.03f
+                ? $"The picture is stretched: the Game view is {tex.width}x{tex.height}. Pass only width or only height to keep its shape." : null;
             // Resize to requested dimensions if the captured size differs
             if (tex.width != width || tex.height != height)
             {
@@ -165,6 +188,7 @@ namespace UnityMcpPro
             if (source != "game_view" && HasUiWithoutCamera())
                 result["warning"] = "The UI is missing in this picture, although it is in the scene: only what the camera draws is captured" +
                     (Application.isPlaying ? ", because the Game view could not be read." : " outside Play Mode. Call play_scene first to see the UI, too.");
+            if (stretched != null) result["warning"] = result.TryGetValue("warning", out var other) ? other + " " + stretched : stretched;
             return result;
         }
 
@@ -292,11 +316,19 @@ namespace UnityMcpPro
 
             var texA = new Texture2D(2, 2);
             var texB = new Texture2D(2, 2);
-            texA.LoadImage(bytesA);
-            texB.LoadImage(bytesB);
+            bool readA = texA.LoadImage(bytesA), readB = texB.LoadImage(bytesB);
+            string problem = !readA || !readB ? $"{(readA ? "image_b" : readB ? "image_a" : "image_a and image_b")} can't be read as a PNG or JPG picture"
+                : texA.width != texB.width || texA.height != texB.height
+                    ? $"The pictures have different sizes ({texA.width}x{texA.height} and {texB.width}x{texB.height}). Take both with the same width and height" : null;
+            if (problem != null)
+            {
+                UnityEngine.Object.DestroyImmediate(texA);
+                UnityEngine.Object.DestroyImmediate(texB);
+                throw new ArgumentException(problem + ". Nothing was compared.");
+            }
 
-            int width = Math.Min(texA.width, texB.width);
-            int height = Math.Min(texA.height, texB.height);
+            int width = texA.width;
+            int height = texA.height;
 
             var pixelsA = texA.GetPixels32();
             var pixelsB = texB.GetPixels32();
@@ -355,8 +387,7 @@ namespace UnityMcpPro
         {
             int frameCount = GetIntParam(p, "frame_count", 5);
             float interval = GetFloatParam(p, "interval", 0.5f);
-            int width = GetIntParam(p, "width", 320);
-            int height = GetIntParam(p, "height", 240);
+            ReadPictureSize(p, out int width, out int height);
             int quality = GetIntParam(p, "quality", 60);
             string format = GetStringParam(p, "format", "jpg");
 
