@@ -158,12 +158,28 @@ namespace UnityMcpPro
         /// <summary>Folders whose content is loaded by name, or only used in the editor.</summary>
         private static readonly string[] SpecialFolders = { "/Resources/", "/StreamingAssets/", "/Editor/", "/Editor Default Resources/", "/Gizmos/", "/Plugins/" };
 
-        /// <summary>The assets that a settings file names. Those files are text with the GUIDs in them.</summary>
+        /// <summary>The assets that a settings file names. Those files are text with the GUIDs in them, or binary when the project is set to that.</summary>
         private static IEnumerable<string> AssetsNamedIn(string file)
         {
             string text;
             try { text = File.ReadAllText(file); }
             catch (IOException) { yield break; }
+            if (!text.StartsWith("%YAML"))
+            {
+                file = file.Replace('\\', '/');
+                if (file.StartsWith(ProjectRoot + "/")) file = file.Substring(ProjectRoot.Length + 1);
+                foreach (var part in AssetDatabase.LoadAllAssetsAtPath(file).Where(part => part != null))
+                {
+                    var property = new SerializedObject(part).GetIterator();
+                    while (property.Next(property.propertyType != SerializedPropertyType.String))
+                    {
+                        string named = property.propertyType == SerializedPropertyType.ObjectReference ? AssetDatabase.GetAssetPath(property.objectReferenceValue)
+                            : property.propertyType == SerializedPropertyType.String && property.stringValue.Length == 32 ? AssetDatabase.GUIDToAssetPath(property.stringValue) : "";
+                        if (named != file && named.StartsWith("Assets/")) yield return named;
+                    }
+                }
+                yield break;
+            }
             foreach (Match m in Regex.Matches(text, @"(?:guid|m_GUID): ?([0-9a-f]{32})"))
             {
                 string path = AssetDatabase.GUIDToAssetPath(m.Groups[1].Value);

@@ -68,6 +68,7 @@ namespace UnityMcpPro
                 throw new ArgumentException("GameObject path cannot be empty");
 
             var matches = FindAll(path);
+            if (matches.Count == 0) matches = PersistentScene().SelectMany(s => FindIn(s, path)).ToList();
             if (matches.Count == 1) return matches[0];
             if (matches.Count > 1)
             {
@@ -77,7 +78,7 @@ namespace UnityMcpPro
                 throw new ArgumentException($"'{path}' matches {matches.Count} GameObjects: {list}. Use one of these paths.");
             }
 
-            // Objects that no loaded scene lists, such as DontDestroyOnLoad ones in Play Mode.
+            // Objects that no loaded scene lists.
             var found = GameObject.Find(path);
             if (found != null) return found;
             throw new ArgumentException($"GameObject not found: {path}");
@@ -86,12 +87,13 @@ namespace UnityMcpPro
         /// <summary>
         /// Everything `path` can mean, in this order: the active scene before the other loaded ones;
         /// a path from the scene root before the same name or path deeper down. "Level2:/Player"
-        /// looks only in the loaded scene Level2, and "Assets/B/Level.unity:/Player" in that file
+        /// looks only in the loaded scene Level2, "DontDestroyOnLoad:/Player" among the objects that outlive scenes, and "Assets/B/Level.unity:/Player" in that file
         /// when several loaded scenes have the same name.
         /// </summary>
         public static List<GameObject> FindAll(string path)
         {
             var scenes = Enumerable.Range(0, SceneManager.sceneCount).Select(SceneManager.GetSceneAt).ToList();
+            if (path.StartsWith(Persistent + ":/", StringComparison.Ordinal)) scenes.AddRange(PersistentScene());
             foreach (Func<Scene, string> label in new Func<Scene, string>[] { s => s.path, s => s.name })
             {
                 var named = scenes.Where(s => !string.IsNullOrEmpty(label(s)) && path.StartsWith(label(s) + ":/", StringComparison.Ordinal)).ToList();
@@ -108,6 +110,12 @@ namespace UnityMcpPro
             }
             return found;
         }
+
+        private const string Persistent = "DontDestroyOnLoad";
+
+        /// <summary>The scene of the DontDestroyOnLoad objects in Play Mode. Unity does not list it.</summary>
+        private static IEnumerable<Scene> PersistentScene()
+            => Application.isPlaying ? Resources.FindObjectsOfTypeAll<Transform>().Select(t => t.gameObject.scene).Where(s => s.IsValid() && s.name == Persistent).Take(1) : Enumerable.Empty<Scene>();
 
         private static List<GameObject> FindIn(Scene scene, string path)
         {
@@ -148,9 +156,10 @@ namespace UnityMcpPro
 
                 // The same path in another scene would come first, so say which scene this one is in.
                 var scene = go.scene;
-                if (SceneManager.sceneCount > 1 && scene.IsValid() && !string.IsNullOrEmpty(scene.name) && scene != SceneManager.GetActiveScene())
+                if ((SceneManager.sceneCount > 1 || (Application.isPlaying && scene.name == Persistent)) && scene.IsValid() && !string.IsNullOrEmpty(scene.name) && scene != SceneManager.GetActiveScene())
                 {
                     var found = FindAll(path);
+                    if (found.Count == 0 && scene.name == Persistent) return path; // Find looks there last
                     if (found.Count != 1 || found[0] != go)
                     {
                         bool sameName = Enumerable.Range(0, SceneManager.sceneCount).Count(i => SceneManager.GetSceneAt(i).name == scene.name) > 1;

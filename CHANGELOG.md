@@ -28,7 +28,7 @@ A second pass over the same problem as 1.5.3: tools that answered "success" but 
 ### Fixed: the scene
 - `add_gameobject` made an empty object for a type it did not know. It now makes `Point Light`, `Spot Light`, `Directional Light` and objects with a component such as `Camera`, and refuses the rest. In Play Mode the parent and the position are set before the component's `Awake` runs.
 - `duplicate_gameobject` keeps the link to the prefab. `move_gameobject` refuses what a prefab does not allow, and `sibling_index` can be undone (at the top of the scene not on Unity 2021.3 and early 2022.3 releases; the answer says so).
-- `find_gameobjects` finds inactive objects by tag, and says when there are more results than it lists. In Play Mode it also finds `DontDestroyOnLoad` objects.
+- `find_gameobjects` finds inactive objects by tag, and says when there are more results than it lists. In Play Mode it also finds `DontDestroyOnLoad` objects; when a scene has an object of the same name, their path starts with `DontDestroyOnLoad:/`.
 - `batch_set_static` cleared all flags when one was misspelled.
 - Rotations with four numbers are read as a quaternion, or refused where only Euler angles fit. Colors such as `255,0,0` are refused with a hint instead of glowing white.
 - `play_scene` and the test tools say when they saved your scene first.
@@ -47,13 +47,13 @@ A second pass over the same problem as 1.5.3: tools that answered "success" but 
 - `search_in_files` accepts extensions with or without a dot, and says which files it could not read.
 - Texture, draw call, mesh and unused asset checks found too little or named the wrong things. Addressables count as used wherever their settings are. Profiler tools report batches, and deep profiling is switched off again after a recording.
 - Addressables: `get_addressable_info` and `analyze_addressables` work when the file of a group is gone. New groups are included in the build, and `analyze_addressables` finds what is packed into several bundles. Localization: `create_string_table` makes one table for each locale.
-- `get_network_info` no longer takes your own `NetworkManager` class for Netcode. `add_xr_interactable` warns when a socket has only solid colliders.
+- `get_network_info` no longer takes your own `NetworkManager` class for Netcode. `add_xr_interactable` warns when a socket has no active trigger collider.
 - Visual Scripting: `node_id` can be used in `connect_script_nodes`.
 
 ### Fixed: materials, lighting and what you see
 - `assign_material` refuses a slot that does not exist, and names the slots that are still empty. Emission and other options of `create_material` and `set_material_property` take effect. `set_shader_property` changes the default of a property that exists instead of adding it again.
 - `bake_lighting` says how the bake went (`status`). Lighting tools mark the scene as changed, and presets can be undone.
-- `create_shader`, `create_material`, `create_prefab` and the other tools that make an asset file put it in `Assets` when the path lacks it, and refuse a place outside the project before they write anything. `create_shader` says when Unity did not load the shader. In Shader Graph, choosing a built-in texture default such as `Black` takes the old image out.
+- `create_shader`, `create_material`, `create_prefab` and the other tools that make an asset file put it in `Assets` when the path lacks it, and refuse a place outside `Assets`, or one that Unity ignores (`Samples~`), before they write anything. Script tools do the same. `create_shader` says when Unity did not load the shader. In Shader Graph, choosing a built-in texture default such as `Black` takes the old image out.
 - `align_scene_view`: front and back were swapped. `set_scene_view_camera` and `frame_object` move the camera to the exact place, and `instant` works.
 - Screenshots keep the shape of the Game view, and `compare_screenshots` refuses pictures of different sizes.
 - `add_ui_element` uses Unity's standard pictures, so new buttons and panels look like the ones from the menu, and it can make scrollbars and empty objects. Padding and alignment in `add_ui_layout` and `set_ui_text` work.

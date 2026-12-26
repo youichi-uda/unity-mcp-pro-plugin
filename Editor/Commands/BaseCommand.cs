@@ -118,21 +118,27 @@ namespace UnityMcpPro
         /// </summary>
         public static string AssetPathOf(string path, string extension)
         {
+            string given = path;
+            ArgumentException Refuse(string why) => new ArgumentException($"{given} is {why}. Use a path such as Assets/Folder/Name{extension}. Nothing was created.");
+
             path = path.Replace('\\', '/');
-            if (path.Split('/').Contains(".."))
-            {
-                string named = path;
-                path = System.IO.Path.GetFullPath(System.IO.Path.Combine(ProjectRoot, path)).Replace('\\', '/');
-                if (!path.StartsWith(ProjectRoot + "/Assets/", StringComparison.OrdinalIgnoreCase) && !path.StartsWith(ProjectRoot + "/Packages/", StringComparison.OrdinalIgnoreCase))
-                    throw new ArgumentException($"{named} is outside the Assets folder. Use a path such as Assets/Folder/Name{extension}. Nothing was created.");
-            }
             if (path.StartsWith(ProjectRoot + "/", StringComparison.OrdinalIgnoreCase)) path = path.Substring(ProjectRoot.Length + 1);
-            if (path.Contains(":"))
-                throw new ArgumentException($"{path} is outside the project. Use a path such as Assets/Folder/Name{extension}. Nothing was created.");
+            // "/Editor/Tool" is taken as Assets/Editor/Tool, but /Users/me/Other/Tool.cs is a place on this computer.
+            else if (path.Contains(":") || (path.StartsWith("/") && path.Trim('/').Contains("/") && System.IO.Directory.Exists("/" + path.TrimStart('/').Split('/')[0])))
+                throw Refuse("outside the project");
+            path = path.TrimStart('/');
+            if (!path.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) && !path.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase)) path = "Assets/" + path;
+
+            // Where it really is, without any "..".
+            path = System.IO.Path.GetFullPath(System.IO.Path.Combine(ProjectRoot, path)).Replace('\\', '/');
+            path = path.StartsWith(ProjectRoot + "/", StringComparison.OrdinalIgnoreCase) ? path.Substring(ProjectRoot.Length + 1) : "";
+            var parts = path.Split('/');
             if (path.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase)) path = "Assets/" + path.Substring("Assets/".Length);
-            else if (!path.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase)) path = "Assets/" + path.TrimStart('/');
-            else if (!System.IO.File.Exists(System.IO.Path.Combine(ProjectRoot, string.Join("/", path.Split('/').Take(2)), "package.json")))
-                throw new ArgumentException($"{path} is not in a package whose files are in the Packages folder of this project. Use a path in Assets. Nothing was created.");
+            else if (!path.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase)) throw Refuse("outside the Assets folder");
+            else if (!System.IO.File.Exists(System.IO.Path.Combine(ProjectRoot, string.Join("/", parts.Take(2)), "package.json")))
+                throw Refuse("not in a package whose files are in the Packages folder of this project");
+            if (parts.Any(part => part.StartsWith(".") || part.EndsWith("~")))
+                throw Refuse("in a place that Unity ignores, because a name in it starts with a dot or ends with ~");
             return path.EndsWith(extension) ? path : path + extension;
         }
 
@@ -194,6 +200,12 @@ namespace UnityMcpPro
         protected static bool Declares(string code, string typeName)
             => System.Text.RegularExpressions.Regex.IsMatch(code, $@"\b(class|struct|interface|enum)\s+{typeName}\b");
 
+        private static bool DeclaresOutsideNamespaces(string code, string typeName)
+        {
+            var found = System.Text.RegularExpressions.Regex.Match(code, $@"\b(class|struct|interface|enum)\s+{typeName}\b");
+            return found.Success && !System.Text.RegularExpressions.Regex.IsMatch(code.Substring(0, found.Index), @"\bnamespace\s");
+        }
+
         /// <summary>
         /// Call before writing a script. A second type with the same name in the project stops
         /// all of its scripts from compiling. Types that the files being replaced declare are fine.
@@ -206,6 +218,7 @@ namespace UnityMcpPro
             string replaced = string.Join("\n", scriptPaths
                 .Where(System.IO.File.Exists).Select(System.IO.File.ReadAllText));
             var names = typeNames.ToList();
+            var own = scriptPaths.Select(path => AssemblyNameOf(path.Substring(ProjectRoot.Length + 1).Replace('\\', '/'))).ToList();
             string twice = names.GroupBy(n => n).FirstOrDefault(g => g.Count() > 1)?.Key;
             if (twice != null)
                 throw new ArgumentException($"The script would declare '{twice}' twice; nothing was written. Use another file name or state name.");
@@ -219,24 +232,18 @@ namespace UnityMcpPro
                         "get this one instead; nothing was written. Use another file name.");
 
                 // Written by an earlier command and not compiled yet, so no assembly has it.
-                string other = (_written.TryGetValue(name, out var paths) ? paths : Enumerable.Empty<string>()).Union(AssetRefresh.NotCompiled).Except(scriptPaths, StringComparer.OrdinalIgnoreCase)
-                    .FirstOrDefault(file => System.IO.File.Exists(file) && Declares(System.IO.File.ReadAllText(file), name));
+                string other = AssetRefresh.NotCompiled.Except(scriptPaths, StringComparer.OrdinalIgnoreCase)
+                    .FirstOrDefault(file => System.IO.File.Exists(file) && DeclaresOutsideNamespaces(System.IO.File.ReadAllText(file), name));
                 if (other != null)
                     throw new InvalidOperationException($"{other.Substring(ProjectRoot.Length + 1).Replace('\\', '/')} already declares '{name}'; nothing was written, because a second one " +
                         "would stop every script from compiling. Use another file name in script_path.");
 
                 var taken = AssemblyCompat.GetAssemblies().Select(a => a.GetType(name)).FirstOrDefault(type => type != null &&
-                    (type.IsPublic || type.Assembly.GetName().Name.StartsWith("Assembly-CSharp")));
+                    (type.IsPublic || type.Assembly.GetName().Name.StartsWith("Assembly-CSharp") || own.Contains(type.Assembly.GetName().Name)));
                 if (taken == null || Declares(replaced, name)) continue;
                 throw new InvalidOperationException(
                     $"The project already has a type named '{name}' (in {taken.Assembly.GetName().Name}); nothing was written, " +
                     "because a second one would stop every script from compiling. Use another file name in script_path, or edit the script that is there.");
-            }
-
-            foreach (string name in names)
-            {
-                if (!_written.TryGetValue(name, out var paths)) _written[name] = paths = new HashSet<string>();
-                paths.UnionWith(scriptPaths);
             }
         }
 
@@ -247,26 +254,78 @@ namespace UnityMcpPro
         /// </summary>
         protected static void RefuseUncompilableAt(string scriptPath, params string[] codes) => RefuseUncompilableAt(scriptPath, true, codes);
 
-        protected static void RefuseUncompilableAt(string scriptPath, bool typesAreKnown, params string[] codes)
+        /// <summary>With `isComplete` false, a code generator of a package adds to the script later, so only types it can't use are errors.</summary>
+        protected static void RefuseUncompilableAt(string scriptPath, bool isComplete, params string[] codes)
         {
             scriptPath = AssetPathOf(scriptPath, ".cs");
             var assembly = CustomAssemblyOf(scriptPath, out string definition);
             var errors = RuntimeCommands.FindCompileErrors(codes, assembly);
-            if (errors == null) return;
+            if (errors == null || errors.Count == 0) return;
 
-            // What an earlier command wrote may not be compiled yet, and then nothing knows its types.
-            bool complete = typesAreKnown && !_beforeWriting.Any(w => TextOrNull(w.Key) != w.Value) && !AssetRefresh.Compiling && AssetRefresh.NotCompiled.Count == 0 && !EditorUtility.scriptCompilationFailed;
-            errors = errors.Where(e => IsOwnError(int.Parse(e.Substring(2, 4)), complete, assembly != null)).ToList();
+            var waiting = WaitingTypes(scriptPath, codes);
+            errors = errors.Where(e => IsOwnError(e, codes, waiting, assembly != null, isComplete) && !IsInternalOf(scriptPath, e)).ToList();
             if (errors.Count > 0)
                 throw new ArgumentException("The script made from these arguments would not compile, and that would stop every script in the project; nothing was written. " +
                     string.Join(" | ", errors.Take(5)) + (errors.Any(e => e.StartsWith("CS0542")) ? " | Use another file name in script_path." : "") +
                     (assembly != null && errors.Any(e => e.StartsWith("CS0246") || e.StartsWith("CS0234") || e.StartsWith("CS0012"))
                         ? $" | The script would belong to {definition}. If a type is missing that the project has, add the reference there, or give a script_path outside its folder." : ""));
-            string file = System.IO.Path.Combine(ProjectRoot, scriptPath);
-            if (!_beforeWriting.ContainsKey(file)) _beforeWriting[file] = TextOrNull(file);
         }
 
-        private static string TextOrNull(string file) => System.IO.File.Exists(file) ? System.IO.File.ReadAllText(file) : null;
+        /// <summary>The check compiles the script as an assembly of its own, which can't see the internal types of the one it will be in.</summary>
+        private static bool IsInternalOf(string scriptPath, string error)
+        {
+            if (!error.StartsWith("CS0122")) return false;
+            string type = FirstName(error);
+            return AssemblyCompat.GetAssemblies().Where(a => a.GetName().Name == AssemblyNameOf(scriptPath)).SelectMany(a => a.GetTypes())
+                .Any(t => t.FullName.Replace('+', '.') == type && (t.IsNotPublic || t.IsNestedAssembly || t.IsNestedFamORAssem));
+        }
+
+        private static string FirstName(string error) => System.Text.RegularExpressions.Regex.Match(error, @"'(?:global::)?([\w.]+)").Groups[1].Value;
+
+        /// <summary>The name of the assembly a script at this path belongs to, null outside Assets and Packages.</summary>
+        private static string AssemblyNameOf(string scriptPath)
+            => System.IO.Path.GetFileNameWithoutExtension(UnityEditor.Compilation.CompilationPipeline.GetAssemblyNameFromScriptPath(scriptPath));
+
+        /// <summary>
+        /// The names that scripts declare which are not compiled yet, and which a script at this path will be able to use.
+        /// </summary>
+        private static HashSet<string> WaitingTypes(string scriptPath, string[] codes)
+        {
+            var files = AssetRefresh.NotCompiled.AsEnumerable();
+            // Then any script of the project can be newer than the types that are loaded.
+            if (EditorApplication.isCompiling || EditorUtility.scriptCompilationFailed)
+                files = files.Concat(AssetDatabase.FindAssets("t:MonoScript").Select(AssetDatabase.GUIDToAssetPath).Where(path => path.EndsWith(".cs")).Select(path => System.IO.Path.Combine(ProjectRoot, path)));
+            var usable = UsableFrom(scriptPath);
+            var paths = files.Select(file => file.Replace('\\', '/')).Where(file => file.StartsWith(ProjectRoot + "/", StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(file))
+                .Select(file => file.Substring(ProjectRoot.Length + 1)).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(path => !path.Equals(scriptPath, StringComparison.OrdinalIgnoreCase) && usable(path));
+            var names = new HashSet<string>(paths.SelectMany(path => DeclaredNames(System.IO.File.ReadAllText(System.IO.Path.Combine(ProjectRoot, path)))));
+            names.ExceptWith(codes.SelectMany(DeclaredNames));
+            return names;
+        }
+
+        /// <summary>The names of the types and namespaces in this code.</summary>
+        private static IEnumerable<string> DeclaredNames(string code)
+            => System.Text.RegularExpressions.Regex.Matches(code, @"\b(?:class|struct|interface|enum|namespace)\s+([\w.]+)").Cast<System.Text.RegularExpressions.Match>()
+                .SelectMany(m => m.Groups[1].Value.Split('.'));
+
+        /// <summary>Tells whether a script at `scriptPath` can use the types of a script at another path.</summary>
+        protected static Func<string, bool> UsableFrom(string scriptPath)
+        {
+            string own = AssemblyNameOf(scriptPath);
+            var assembly = CustomAssemblyOf(scriptPath, out string definition);
+            var references = new HashSet<string>(assembly == null ? new string[0] : assembly.assemblyReferences.Select(a => a.name));
+            bool IsEditor(string name) => name.Contains("-Editor");
+            bool IsFirst(string name) => name.EndsWith("-firstpass");
+            return path =>
+            {
+                string other = AssemblyNameOf(path);
+                if (other == null || own == null) return false;
+                if (other == own) return true;
+                if (!string.IsNullOrEmpty(definition)) return assembly == null || references.Contains(other);
+                return !other.StartsWith("Assembly-CSharp") || ((IsEditor(own) || !IsEditor(other)) && (!IsFirst(own) || IsFirst(other)));
+            };
+        }
 
         /// <summary>
         /// The assembly of the assembly definition that a script at this path belongs to. It can
@@ -345,25 +404,23 @@ namespace UnityMcpPro
                System.Text.RegularExpressions.Regex.IsMatch(definition, @"""defineConstraints""\s*:\s*\[[^\]]*""(UNITY_EDITOR|UNITY_INCLUDE_TESTS)""");
 
         /// <summary>
-        /// False for errors that can come from how the check is made and not from the code. With
-        /// `ownReferences` the check used the references of the script's assembly, so one that is missing is an error.
+        /// False for errors that can come from how the check is made and not from the code. `waitingTypes` are the names of
+        /// types that are not compiled yet. With `ownReferences` the check used the references of the script's assembly, so one that is missing is an error.
         /// </summary>
-        public static bool IsOwnError(int code, bool typesAreComplete, bool ownReferences = false)
+        public static bool IsOwnError(string error, string[] codes, ICollection<string> waitingTypes, bool ownReferences = false, bool isComplete = true)
         {
+            int code = int.Parse(error.Substring(2, 4));
             // A member with the name of its class, a name used twice, and the syntax errors need no other type.
             if (code == 542 || code == 100 || code == 101 || code == 102 || code == 111 || code == 128 || (code >= 1001 && code <= 1056)) return true;
             // Assemblies that Unity would not pass to this script: missing, in two versions, or with the same type.
-            return typesAreComplete && code != 6 && code != 9 && (code != 12 || ownReferences) && code != 433 && code != 518 && code != 1701 && code != 1703 && code != 1704;
+            if (code == 6 || code == 9 || (code == 12 && !ownReferences) || code == 433 || code == 518 || code == 1701 || code == 1703 || code == 1704) return false;
+            bool isMissing = code == 246 || code == 234 || code == 103;
+            if (!isComplete && !isMissing && code != 12 && code != 122) return false;
+            if (code == 12) return true;
+            // A name that is missing is explained only by a script that declares it, other errors by any type that may have changed.
+            return isMissing ? !waitingTypes.Contains(FirstName(error).Split('.').Last())
+                : !waitingTypes.Any(name => codes.Any(c => System.Text.RegularExpressions.Regex.IsMatch(c, $@"\b{name}\b")));
         }
-
-        /// <summary>
-        /// The text of each checked script's file before the command (null: no file). Another text there now has
-        /// not been compiled. Emptied when Unity loads the compiled scripts.
-        /// </summary>
-        private static readonly Dictionary<string, string> _beforeWriting = new Dictionary<string, string>();
-
-        /// <summary>Type names of generated scripts and the files of that command. Emptied when Unity loads the compiled scripts.</summary>
-        private static readonly Dictionary<string, HashSet<string>> _written = new Dictionary<string, HashSet<string>>();
 
         /// <summary>
         /// Renames the types in generated code: the main one to the file's name and, when that is

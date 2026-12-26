@@ -30,8 +30,7 @@ namespace UnityMcpPro
             bool tagComponent = GetBoolParam(p, "tag_component", false);
             string scriptPath = GetStringParam(p, "script_path", $"Assets/Scripts/ECS/Components/{name}.cs");
 
-            if (!scriptPath.EndsWith(".cs"))
-                scriptPath += ".cs";
+            scriptPath = AssetPathOf(scriptPath, ".cs");
 
             var fieldsList = p.ContainsKey("fields") ? p["fields"] as List<object> : null;
 
@@ -73,7 +72,7 @@ namespace UnityMcpPro
 
             RefuseTakenTypeNames(new[] { name }, scriptPath);
             WriteScriptFile(p, scriptPath, sb.ToString());
-            _writtenComponents[name] = (Path.Combine(ProjectRoot, AssetPathOf(scriptPath, ".cs")), sb.ToString());
+            _writtenComponents[name] = (Path.Combine(ProjectRoot, scriptPath), sb.ToString());
 
             return new Dictionary<string, object>
             {
@@ -98,8 +97,7 @@ namespace UnityMcpPro
             string scriptPath = GetStringParam(p, "script_path", $"Assets/Scripts/ECS/Systems/{name}.cs");
             string updateGroup = GetStringParam(p, "update_group");
 
-            if (!scriptPath.EndsWith(".cs"))
-                scriptPath += ".cs";
+            scriptPath = AssetPathOf(scriptPath, ".cs");
 
             var queriesList = p.ContainsKey("queries") ? p["queries"] as List<object> : null;
 
@@ -198,7 +196,7 @@ namespace UnityMcpPro
             }
 
             RefuseTakenTypeNames(new[] { name }, scriptPath);
-            // Entities completes a system with a code generator, which the check does not run.
+            // Entities completes a system with a code generator, which the check does not run, so not every error counts.
             WriteScriptFile(p, scriptPath, sb.ToString(), false);
 
             return new Dictionary<string, object>
@@ -225,8 +223,7 @@ namespace UnityMcpPro
                 throw new ArgumentException("component_name is required");
 
             string scriptPath = GetStringParam(p, "script_path", $"Assets/Scripts/ECS/Authoring/{name}.cs");
-            if (!scriptPath.EndsWith(".cs"))
-                scriptPath += ".cs";
+            scriptPath = AssetPathOf(scriptPath, ".cs");
 
             var fieldsList = p.ContainsKey("fields") ? p["fields"] as List<object> : null;
 
@@ -400,7 +397,7 @@ namespace UnityMcpPro
 
             var interfaceType = Type.GetType("Unity.Entities.IComponentData, Unity.Entities");
             var named = TypesNamed(name);
-            var fitting = named.Where(t => t.IsValueType && !t.IsGenericTypeDefinition && interfaceType.IsAssignableFrom(t)).ToList();
+            var fitting = PreferVisible(named.Where(t => t.IsValueType && !t.IsGenericTypeDefinition && interfaceType.IsAssignableFrom(t)));
             if (fitting.Count == 1) return "global::" + fitting[0].FullName.Replace('+', '.');
             if (fitting.Count > 1)
                 throw new ArgumentException($"'{name}' is the name of {fitting.Count} components. Give the full name: " +
@@ -408,6 +405,14 @@ namespace UnityMcpPro
             throw new ArgumentException(named.Count > 0
                 ? $"'{named[0].FullName}' is not a struct with IComponentData, so SystemAPI.Query can't read it with RefRW or RefRO; nothing was written"
                 : $"Component '{name}' not found in the compiled project; nothing was written. Create it (and wait for compilation) first.");
+        }
+
+        /// <summary>Without the internal types of libraries when there is another one. The check of the script finds those it can't use.</summary>
+        private static List<Type> PreferVisible(IEnumerable<Type> types)
+        {
+            var all = types.ToList();
+            var visible = all.Where(t => t.IsVisible || t.Assembly.GetName().Name.StartsWith("Assembly-CSharp")).ToList();
+            return visible.Count > 0 ? visible : all;
         }
 
         private static List<Type> TypesNamed(string name)
@@ -418,17 +423,16 @@ namespace UnityMcpPro
                 Type[] types;
                 try { types = assembly.GetTypes(); }
                 catch (System.Reflection.ReflectionTypeLoadException ex) { types = ex.Types.Where(t => t != null).ToArray(); }
-                named.AddRange(types.Where(t => (t.Name == name || t.FullName.Replace('+', '.') == name) &&
-                    (t.IsVisible || assembly.GetName().Name.StartsWith("Assembly-CSharp"))));
+                named.AddRange(types.Where(t => t.Name == name || t.FullName.Replace('+', '.') == name));
             }
             return named;
         }
 
-        /// <summary>The full name of a system group. The check of the finished script leaves out types it does not know, so a wrong one is found here.</summary>
+        /// <summary>The full name of a system group, so that the script needs no using for it.</summary>
         public static string ResolveGroup(string name, Type groupType)
         {
             name = name.Trim().Replace("global::", "");
-            var groups = TypesNamed(name).Where(t => groupType.IsAssignableFrom(t) && !t.IsGenericTypeDefinition).ToList();
+            var groups = PreferVisible(TypesNamed(name).Where(t => groupType.IsAssignableFrom(t) && !t.IsGenericTypeDefinition));
             if (groups.Count == 1) return "global::" + groups[0].FullName.Replace('+', '.');
             throw new ArgumentException(groups.Count == 0
                 ? $"There is no system group '{name}' in the compiled project; nothing was written. Unity's own are InitializationSystemGroup, SimulationSystemGroup and PresentationSystemGroup."
@@ -486,12 +490,10 @@ namespace UnityMcpPro
         private static bool NeedsCollections(List<object> fields)
             => (fields ?? new List<object>()).OfType<Dictionary<string, object>>().Any(f => GetStringParam(f, "type", "").StartsWith("FixedString") || GetStringParam(f, "type", "").StartsWith("FixedList"));
 
-        private static void WriteScriptFile(Dictionary<string, object> p, string scriptPath, string content, bool typesAreKnown = true)
+        private static void WriteScriptFile(Dictionary<string, object> p, string scriptPath, string content, bool isComplete = true)
         {
-            scriptPath = AssetPathOf(scriptPath, ".cs");
-
             RefuseOverwrite(p, scriptPath, content);
-            RefuseUncompilableAt(scriptPath, typesAreKnown, content);
+            RefuseUncompilableAt(scriptPath, isComplete, content);
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))

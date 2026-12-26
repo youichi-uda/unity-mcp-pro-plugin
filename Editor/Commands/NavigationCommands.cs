@@ -48,8 +48,6 @@ namespace UnityMcpPro
             }
 
             var buildMethod = surfaceType.GetMethod("BuildNavMesh", Type.EmptyTypes);
-            var removeMethod = surfaceType.GetMethod("RemoveData", Type.EmptyTypes);
-            var addMethod = surfaceType.GetMethod("AddData", Type.EmptyTypes);
             var dataProp = surfaceType.GetProperty("navMeshData");
             var empty = new List<string>();
             var disabled = new List<string>();
@@ -59,22 +57,16 @@ namespace UnityMcpPro
                 var comp = (Component)surface;
                 RecordUndo(comp, "MCP: Bake NavMesh");
                 string oldPath = AssetDatabase.GetAssetPath(dataProp?.GetValue(surface) as UnityEngine.Object);
-                // Unity counts the triangles of all surfaces together, so this one's are what its bake adds.
-                removeMethod?.Invoke(surface, null);
-                int others = CountTriangles();
                 buildMethod.Invoke(surface, null);
                 bool inUse = !(comp is Behaviour behaviour) || behaviour.isActiveAndEnabled;
-                if (inUse) addMethod?.Invoke(surface, null); // if the bake gave no data, the old data goes back
-                int own = CountTriangles() - others;
                 string assetPath = SaveNavMeshData(comp, dataProp);
                 var entry = new Dictionary<string, object>
                 {
                     { "gameObject", GetGameObjectPath(comp.gameObject) },
-                    { "asset", assetPath },
-                    { "triangles", own }
+                    { "asset", assetPath }
                 };
                 if (!inUse) disabled.Add(GetGameObjectPath(comp.gameObject));
-                else if (own == 0) empty.Add(GetGameObjectPath(comp.gameObject));
+                else if (IsEmpty(dataProp?.GetValue(surface) as UnityEngine.Object)) empty.Add(GetGameObjectPath(comp.gameObject));
                 // Other scenes may use it, so it is not deleted.
                 if (!string.IsNullOrEmpty(oldPath) && oldPath != assetPath) entry["previousAsset"] = oldPath;
                 results.Add(entry);
@@ -82,7 +74,7 @@ namespace UnityMcpPro
                 UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(comp.gameObject.scene);
             }
 
-            int triangles = CountTriangles();
+            int triangles = NavMesh.CalculateTriangulation().indices.Length / 3;
             var result = new Dictionary<string, object>
             {
                 { "success", true },
@@ -102,7 +94,8 @@ namespace UnityMcpPro
             return result;
         }
 
-        private static int CountTriangles() => NavMesh.CalculateTriangulation().indices.Length / 3;
+        /// <summary>Unity counts the triangles of all surfaces together. The tiles are those of this one.</summary>
+        private static bool IsEmpty(UnityEngine.Object data) => data == null || new SerializedObject(data).FindProperty("m_NavMeshTiles")?.arraySize == 0;
 
         // BuildNavMesh() only creates in-memory NavMeshData; the Inspector's Bake button
         // also writes it to an asset. Do the same so the bake survives a scene reload.

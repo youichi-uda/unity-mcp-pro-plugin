@@ -309,7 +309,7 @@ namespace UnityMcpPro
                     $"{GraphicsSettings.currentRenderPipeline.GetType().Name}, where objects with this shader are drawn pink. Use create_shader_graph for a lit shader.");
             var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
             if (shader == null)
-                warnings.Add($"The file was written, but Unity did not load it as a shader, so no material can use it. Check that {path} is in a folder that Unity imports (not one that starts with '.' or ends with '~').");
+                warnings.Add("The file was written, but Unity did not load it as a shader, so no material can use it.");
             else if (ShaderUtil.ShaderHasError(shader))
             {
                 result["errors"] = ShaderUtil.GetShaderMessages(shader)

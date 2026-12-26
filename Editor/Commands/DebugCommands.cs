@@ -371,7 +371,7 @@ namespace UnityMcpPro
                 type.GetMethod("ToString", Type.EmptyTypes)?.DeclaringType is Type d && (d == typeof(object) || d == typeof(ValueType)))
             {
                 var parts = new Dictionary<string, object>();
-                foreach (var field in CustomEditorCommands.SerializedFields(type)) parts[field.Name] = RuntimeValue(field.GetValue(val), depth + 1);
+                foreach (var field in CustomEditorCommands.DataFields(type)) parts[field.Name] = RuntimeValue(field.GetValue(val), depth + 1);
                 if (parts.Count > 0) return parts;
             }
             return SerializeRuntimeValue(val);

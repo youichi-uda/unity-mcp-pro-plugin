@@ -401,6 +401,8 @@ namespace UnityMcpPro
             var allEntries = new Dictionary<string, List<string>>(); // guid -> group names
             int totalEntries = 0;
             var filesOfGroups = new Dictionary<string, HashSet<string>>(); // group -> addressable files, those in folders too
+            var folders = new List<(string group, string folder)>();
+            var withEntry = new HashSet<string>();
 
             if (groups != null)
             {
@@ -458,11 +460,10 @@ namespace UnityMcpPro
                             }
                             else
                             {
-                                var files = System.IO.Directory.Exists(onDisk)
-                                    ? AssetDatabase.FindAssets("", new[] { assetPath }).Select(AssetDatabase.GUIDToAssetPath).Where(f => !AssetDatabase.IsValidFolder(f)).Distinct().ToArray()
-                                    : new[] { assetPath };
                                 if (!filesOfGroups.TryGetValue(gName, out var inGroup)) filesOfGroups[gName] = inGroup = new HashSet<string>();
-                                inGroup.UnionWith(files);
+                                withEntry.Add(assetPath);
+                                if (System.IO.Directory.Exists(onDisk)) folders.Add((gName, assetPath));
+                                else inGroup.Add(assetPath);
 
                                 // Estimate size
                                 var importer = AssetImporter.GetAtPath(assetPath);
@@ -491,6 +492,9 @@ namespace UnityMcpPro
                     }
                 }
             }
+
+            foreach (var (group, folder) in folders)
+                filesOfGroups[group].UnionWith(FilesOfFolder(folder, AssetDatabase.FindAssets("", new[] { folder }).Select(AssetDatabase.GUIDToAssetPath).Where(f => !AssetDatabase.IsValidFolder(f)), withEntry));
 
             // Detect duplicates
             foreach (var kvp in allEntries)
@@ -530,6 +534,13 @@ namespace UnityMcpPro
                 { "errors", issues.Count(i => (i as Dictionary<string, object>)?["severity"]?.ToString() == "error") },
                 { "warnings", issues.Count(i => (i as Dictionary<string, object>)?["severity"]?.ToString() == "warning") }
             };
+        }
+
+        /// <summary>The files that are addressable through this folder. What has an entry of its own in it, a file or a folder, belongs to that one.</summary>
+        public static IEnumerable<string> FilesOfFolder(string folder, IEnumerable<string> files, IEnumerable<string> withEntry)
+        {
+            var inside = withEntry.Where(entry => entry.StartsWith(folder + "/")).ToList();
+            return files.Where(file => !inside.Any(entry => file == entry || file.StartsWith(entry + "/")));
         }
 
         /// <summary>

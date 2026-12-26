@@ -546,7 +546,8 @@ namespace UnityMcpPro
 
             // The agent script does not compile without a WaypointPath, so it is written along when there is none.
             string waypointContent = File.Exists(waypointFile) || waypointType != null ? null : GenerateWaypointPathScript(true, Color.cyan);
-            if (waypointContent == null) RefuseUncompilableAt(scriptPath, content);
+            // In an assembly that can't use it, the agent is refused for the missing WaypointPath.
+            if (waypointContent == null || !UsableFrom(scriptPath)("Assets/Scripts/AI/WaypointPath.cs")) RefuseUncompilableAt(scriptPath, content);
             else RefuseUncompilableAt(scriptPath, content, waypointContent);
 
             // Add NavMeshAgent if not present

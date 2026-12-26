@@ -376,8 +376,8 @@ namespace UnityMcpPro
             };
         }
 
-        /// <summary>string, String, System.String and global::System.String are the same type.</summary>
-        public static bool IsText(string type) => System.Text.RegularExpressions.Regex.IsMatch(type.Trim(), @"^((global::)?System\s*\.\s*)?string$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        /// <summary>string, string?, String, System.String and global::System.String are the same type.</summary>
+        public static bool IsText(string type) => System.Text.RegularExpressions.Regex.IsMatch(type.Trim(), @"^((global::)?System\s*\.\s*)?string\s*\??$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
         private static object GetNetworkInfo(Dictionary<string, object> p)
         {

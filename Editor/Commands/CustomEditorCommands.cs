@@ -465,12 +465,15 @@ namespace UnityMcpPro
         /// base class are not in GetFields of the class itself.
         /// </summary>
         public static List<FieldInfo> SerializedFields(Type type)
+            => DataFields(type).Where(f => IsSaved(f.FieldType) || f.IsDefined(typeof(SerializeReference), true)).ToList();
+
+        /// <summary>Those and the ones of a type that Unity does not save, such as a list of lists. They have a value while the game runs.</summary>
+        public static List<FieldInfo> DataFields(Type type)
         {
             var found = new List<FieldInfo>();
             for (var t = type; t != null && t != typeof(MonoBehaviour) && t != typeof(ScriptableObject) && t != typeof(object); t = t.BaseType)
                 found.InsertRange(0, t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
-                    .Where(f => !f.IsInitOnly && !f.IsNotSerialized && (f.IsPublic || f.IsDefined(typeof(SerializeField), true) || f.IsDefined(typeof(SerializeReference), true)) &&
-                        (IsSaved(f.FieldType) || f.IsDefined(typeof(SerializeReference), true))));
+                    .Where(f => !f.IsInitOnly && !f.IsNotSerialized && (f.IsPublic || f.IsDefined(typeof(SerializeField), true) || f.IsDefined(typeof(SerializeReference), true))));
             return found.GroupBy(f => f.Name).Select(g => g.First()).ToList();
         }
 
@@ -626,7 +629,7 @@ namespace UnityMcpPro
 
                     foreach (var fieldName in fields)
                     {
-                        sb.AppendLine($"        EditorGUI.PropertyField(");
+                        sb.AppendLine($"        if (property.FindPropertyRelative(\"{fieldName}\") != null) EditorGUI.PropertyField(");
                         sb.AppendLine($"            new Rect(x, position.y, fieldWidth, position.height),");
                         sb.AppendLine($"            property.FindPropertyRelative(\"{fieldName}\"), GUIContent.none);");
                         sb.AppendLine($"        x += fieldWidth + 5f;");
@@ -737,7 +740,8 @@ namespace UnityMcpPro
                 ? new[]
                 {
                     $"foreach (string name in new[] {{ {string.Join(", ", fields.Select(TextCode))} }})", "{",
-                    "    var iter = property.FindPropertyRelative(name);"
+                    // An attribute can be on a field of any type, also on one without this child.
+                    "    var iter = property.FindPropertyRelative(name);", "    if (iter == null) continue;"
                 }
                 : new[]
                 {

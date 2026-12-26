@@ -16,8 +16,8 @@ namespace UnityMcpPro
         private const string Key = "UnityMcpPro.ScriptsToImport";
 
         /// <summary>
-        /// Files that were written while the types that are loaded now were compiled, so those
-        /// types do not include them. Empty again after the next reload.
+        /// Files that were written after the types that are loaded now were compiled, so those
+        /// types do not include them. After the next reload only those that still wait are left.
         /// </summary>
         public static IReadOnlyCollection<string> NotCompiled => _notCompiled;
         private static readonly HashSet<string> _notCompiled = new HashSet<string>(Waiting(), StringComparer.OrdinalIgnoreCase);
@@ -40,12 +40,14 @@ namespace UnityMcpPro
         /// <summary>Call after writing these scripts.</summary>
         public static void Scripts(params string[] files)
         {
+            files = files.Select(Path.GetFullPath).ToArray();
+            _notCompiled.UnionWith(files);
             if (!EditorApplication.isCompiling)
             {
                 Now();
                 return;
             }
-            SessionState.SetString(Key, string.Join("\n", Waiting().Concat(files.Select(Path.GetFullPath)).Distinct()));
+            SessionState.SetString(Key, string.Join("\n", Waiting().Concat(files).Distinct()));
             EditorApplication.update -= WhenIdle;
             EditorApplication.update += WhenIdle;
             _toldToWait = true;

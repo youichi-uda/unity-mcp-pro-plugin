@@ -182,13 +182,15 @@ namespace UnityMcpPro.Tests
             CollectionAssert.IsEmpty(RuntimeCommands.FindCompileErrors(new[] { "public class McpA : UnityEngine.MonoBehaviour { McpB b; }", "public class McpB { }" }));
         }
 
-        [TestCase(542, false, true)]
-        [TestCase(1002, false, true)]
-        [TestCase(246, false, false)]
-        [TestCase(246, true, true)]
-        [TestCase(433, true, false)]
-        public void CompileCheck_IgnoresTypesThatAreNotKnownYet(int code, bool complete, bool expected)
-            => Assert.AreEqual(expected, BaseCommand.IsOwnError(code, complete));
+        [TestCase("CS0542: 'Waits': member names cannot be the same as their enclosing type", true)]
+        [TestCase("CS1002: ; expected", true)]
+        [TestCase("CS0246: The type or namespace name 'Waits' could not be found", false)]
+        [TestCase("CS0246: The type or namespace name 'Other' could not be found", true)]
+        [TestCase("CS0234: The type or namespace name 'InputSystem' does not exist in the namespace 'UnityEngine'", true)]
+        [TestCase("CS1503: Argument 1: cannot convert from 'int' to 'string'", false)]
+        [TestCase("CS0433: The type 'A' exists in both 'B' and 'C'", false)]
+        public void CompileCheck_IgnoresTypesThatAreNotKnownYet(string error, bool expected)
+            => Assert.AreEqual(expected, BaseCommand.IsOwnError(error, new[] { "class A { Waits w; }" }, new[] { "Waits" }));
 
         [Test]
         public void NodeId_GivesTheSameGuidEveryTime()
@@ -302,9 +304,15 @@ namespace UnityMcpPro.Tests
             CollectionAssert.AreEquivalent(new[] { "own.png:A", "both.mesh:A,B", "deep.asset:A,B", "tex.png:C" }, packed.Select(d => d.Key + ":" + string.Join(",", d.Value.OrderBy(g => g))));
         }
 
+        [Test]
+        public void FilesOfFolder_LeavesOutWhatHasItsOwnEntry()
+            => CollectionAssert.AreEqual(new[] { "A/F/1", "A/F/S2/3" }, AddressableCommands.FilesOfFolder("A/F", new[] { "A/F/1", "A/F/2", "A/F/S/3", "A/F/S2/3" }, new[] { "A/F", "A/F/2", "A/F/S", "A/F2" }));
+
         [TestCase("string", true)]
         [TestCase("System.String", true)]
         [TestCase("global::System.String", true)]
+        [TestCase("string?", true)]
+        [TestCase("System.String ?", true)]
         [TestCase("FixedString64Bytes", false)]
         [TestCase("Game.String", false)]
         public void NetworkVariable_TextTypes(string type, bool expected) => Assert.AreEqual(expected, NetcodeCommands.IsText(type));
@@ -354,6 +362,7 @@ namespace UnityMcpPro.Tests
             Assert.Throws<ArgumentException>(() => Run("edit_script", "path", _file, "replacements", Swap("one", "one", "nope", "x")));
             var result = Run("edit_script", "path", _file, "replacements", Swap("one", "1", "nope", "x", "two", "two"));
             Assert.AreEqual("1 two", File.ReadAllText(_file));
+            Assert.AreEqual(1, result["replacements_made"]);
             Assert.AreEqual(1, result["places_changed"]);
             CollectionAssert.AreEqual(new object[] { 2 }, (List<object>)result["not_found"]);
             StringAssert.Contains("number 3", (string)result["warning"]);

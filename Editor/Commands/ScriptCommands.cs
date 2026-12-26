@@ -198,7 +198,6 @@ namespace UnityMcpPro
                         notFound.Add(i + 1);
                         continue;
                     }
-                    totalReplacements++;
                     string replace = GetStringParam(rep, "replace", "");
                     if (replace == search)
                     {
@@ -206,11 +205,12 @@ namespace UnityMcpPro
                         continue;
                     }
                     content = string.Join(replace, pieces);
+                    totalReplacements++;
                     places += pieces.Length - 1;
                     if (pieces.Length > 2) several.Add($"search text {i + 1} in {pieces.Length - 1} places");
                 }
 
-                if (totalReplacements == 0)
+                if (totalReplacements + same.Count == 0)
                     throw new ArgumentException($"None of the search texts are in {path}; nothing was changed. Read the script again: the text has to match exactly, spaces and line ends too.");
                 if (content == before)
                     throw new ArgumentException($"These replacements leave {path} as it is; nothing was changed. Each needs a replace text that differs from its search text." +

@@ -1,0 +1,209 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+
+/// <summary>In no namespace and internal on purpose: what a script of the same assembly can use, and no other one.</summary>
+internal class McpInternalOfTests { }
+
+/// <summary>A class as a game has it: in no namespace of Unity.</summary>
+[Serializable]
+internal class McpBagOfTests
+{
+    public int count = 3;
+    public List<List<int>> rows = new List<List<int>> { new List<int> { 7, 8 } };
+}
+
+namespace UnityMcpPro.Tests
+{
+    /// <summary>Generated scripts are checked while earlier ones wait to be compiled, and below assembly definitions.</summary>
+    [TestFixture]
+    public class NothingLeftBrokenTests
+    {
+        private const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+        private const string Game = "Assets/McpGenerated.cs";
+        // Unity ignores a folder with this name, so nothing here starts a compilation.
+        private static readonly string Ignored = Application.dataPath + "/McpWaiting~";
+
+        private class Check : BaseCommand
+        {
+            public static void Names(string path, params string[] names) => RefuseTakenTypeNames(names, path);
+            public static void Code(string path, params string[] codes) => RefuseUncompilableAt(path, codes);
+            public static void SystemCode(string path, string code) => RefuseUncompilableAt(path, false, code);
+        }
+
+        private static HashSet<string> Waiting => (HashSet<string>)typeof(AssetRefresh).GetField("_notCompiled", Any).GetValue(null);
+
+        /// <summary>A path in the folder of the assembly definition of these tests.</summary>
+        private static string BelowDefinition
+            => Path.GetDirectoryName(UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName("com.unity-mcp-pro.editor.tests")).Replace('\\', '/') + "/McpGenerated.cs";
+
+        private HashSet<string> _before;
+
+        [SetUp]
+        public void SetUp()
+        {
+            if (RuntimeCommands.FindCompileErrors(new[] { "class A { }" }) == null) Assert.Ignore("No compiler was found in this editor");
+            _before = new HashSet<string>(Waiting);
+            Directory.CreateDirectory(Ignored);
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            Waiting.Clear();
+            Waiting.UnionWith(_before);
+            if (Directory.Exists(Ignored)) Directory.Delete(Ignored, true);
+        }
+
+        private static string Write(string name, string code)
+        {
+            string file = Path.GetFullPath(Path.Combine(Ignored, name));
+            File.WriteAllText(file, code);
+            return file;
+        }
+
+        private static string Uses(string type) => "public class McpGenerated : UnityEngine.MonoBehaviour { public " + type + " other; }";
+
+        [Test]
+        public void MissingType_IsRefused_AlsoWhileAnotherScriptWaits()
+        {
+            Waiting.Add(Write("McpWaits.cs", "public class McpWaits { }"));
+            Assert.Throws<ArgumentException>(() => Check.Code(Game, Uses("McpMissing")));
+            Assert.DoesNotThrow(() => Check.Code(Game, Uses("McpWaits")));
+            Assert.DoesNotThrow(() => Check.Code(Game, Uses("System.Collections.Generic.List<McpWaits>")));
+        }
+
+        [Test]
+        public void MissingReference_IsRefused_AlsoWhileAnotherScriptWaits()
+        {
+            Waiting.Add(Write("McpWaits.cs", "public class McpWaits { }"));
+            Assert.Throws<ArgumentException>(() => Check.Code(BelowDefinition, "using UnityEngine.InputSystem;\n" + Uses("Keyboard")));
+            // It waits for Assembly-CSharp, which no assembly definition can use.
+            Assert.Throws<ArgumentException>(() => Check.Code(BelowDefinition, Uses("McpWaits")));
+        }
+
+        [Test]
+        public void SystemCode_WithATypeItCannotUse_IsRefused()
+        {
+            Assert.Throws<ArgumentException>(() => Check.SystemCode(Game, Uses("McpMissing")));
+            Assert.Throws<ArgumentException>(() => Check.SystemCode(Game, Uses("McpInternalOfTests").Replace("public McpI", "McpI")));
+            // What the generator of Entities would add is not known here.
+            Assert.DoesNotThrow(() => Check.SystemCode(Game, "public class McpGenerated : System.IDisposable { }"));
+        }
+
+        [Test]
+        public void InternalType_CanBeUsedInItsOwnAssembly()
+        {
+            Assert.AreEqual("global::McpInternalOfTests", ECSCommands.ResolveGroup("McpInternalOfTests", typeof(object)));
+            string code = "public class McpGenerated { McpInternalOfTests other; }";
+            Assert.DoesNotThrow(() => Check.Code(BelowDefinition, code));
+            Assert.Throws<ArgumentException>(() => Check.Code(Game, code));
+        }
+
+        [Test]
+        public void InternalType_OfTheSameAssembly_TakesTheName()
+        {
+            Assert.Throws<InvalidOperationException>(() => Check.Names(BelowDefinition, "McpInternalOfTests"));
+            Assert.DoesNotThrow(() => Check.Names(Game, "McpInternalOfTests"));
+        }
+
+        [Test]
+        public void ScriptThatWasJustWritten_TakesItsNames()
+        {
+            AssetRefresh.Scripts(Write("Other.cs", "public class McpJustWritten { }"), Write("Spaced.cs", "namespace Game { public class McpSpaced { } }"));
+            Assert.Throws<InvalidOperationException>(() => Check.Names(Game, "McpJustWritten"));
+            Assert.DoesNotThrow(() => Check.Names(Game, "McpSpaced"));
+        }
+
+        [TestCase("Assets/../Generated/Foo")]
+        [TestCase("../Foo")]
+        [TestCase("Assets/Tools~/Editor/Foo")]
+        [TestCase("Assets/.hidden/Foo")]
+        public void PathThatUnityDoesNotLoad_IsRefused(string path) => Assert.Throws<ArgumentException>(() => BaseCommand.AssetPathOf(path, ".cs"));
+
+        [Test]
+        public void PathOfAnotherPlace_IsRefused()
+        {
+            // As on macOS and Linux: /Users/me/OtherGame/Assets/Tool.cs
+            string first = Path.GetFileName(Directory.GetDirectories(Path.GetPathRoot(Path.GetFullPath("/"))).First());
+            Assert.Throws<ArgumentException>(() => BaseCommand.AssetPathOf($"/{first}/OtherGame/Assets/Tool.cs", ".cs"));
+            Assert.AreEqual("Assets/Tool.cs", BaseCommand.AssetPathOf("Assets/Sub/../Tool.cs", ".cs"));
+            Assert.AreEqual("Assets/Sub/Tool.cs", BaseCommand.AssetPathOf("/assets//Sub/Tool", ".cs"));
+        }
+
+        [Test]
+        public void Agent_ThatCannotUseTheWaypointScript_IsNotWritten()
+        {
+            var agent = new GameObject("McpAgent");
+            try
+            {
+                var router = new CommandRouter();
+                AICommands.Register(router);
+                Assert.Throws<ArgumentException>(() => router.ExecuteDirect("setup_ai_agent", new Dictionary<string, object> { { "target", "/McpAgent" }, { "script_path", BelowDefinition } }));
+                Assert.IsNull(agent.GetComponent<UnityEngine.AI.NavMeshAgent>());
+                Assert.IsFalse(File.Exists(BelowDefinition));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(agent); }
+        }
+
+        [Test]
+        public void DrawerLoop_SkipsAFieldThatIsNotThere()
+        {
+            string code = (string)typeof(CustomEditorCommands).GetMethod("EachField", Any).Invoke(null, new object[] { "", new[] { "amount" } });
+            StringAssert.Contains("if (iter == null) continue;", code);
+        }
+
+        [Test]
+        public void RuntimeValue_ShowsWhatUnityDoesNotSave()
+        {
+            var value = (Dictionary<string, object>)typeof(DebugCommands).GetMethod("RuntimeValue", Any).Invoke(null, new object[] { new McpBagOfTests(), 0 });
+            CollectionAssert.AreEquivalent(new[] { "count", "rows" }, value.Keys);
+        }
+
+        [Test]
+        public void AssetsNamedInABinaryFile_AreFound()
+        {
+            string guid = AssetDatabase.FindAssets("t:MonoScript", new[] { "Assets" }).First();
+            string file = "Assets/McpBinary.asset";
+            var named = new Material(Shader.Find("Hidden/InternalErrorShader"));
+            named.SetOverrideTag("Note", guid);
+            try
+            {
+                UnityEditorInternal.InternalEditorUtility.SaveToSerializedFileAndForget(new UnityEngine.Object[] { named }, file, false);
+                StringAssert.DoesNotStartWith("%YAML", File.ReadAllText(file));
+                AssetDatabase.ImportAsset(file);
+                var found = (IEnumerable<string>)typeof(AnalysisCommands).GetMethod("AssetsNamedIn", Any).Invoke(null, new object[] { Path.GetFullPath(file) });
+                CollectionAssert.Contains(found.ToList(), AssetDatabase.GUIDToAssetPath(guid));
+            }
+            finally { AssetDatabase.DeleteAsset(file); }
+        }
+
+        [Test]
+        public void SocketWarning_WhenTheTriggerIsOff()
+        {
+            var socket = new GameObject("McpSocket");
+            try
+            {
+                socket.AddComponent<BoxCollider>();
+                var trigger = new GameObject("Trigger").AddComponent<SphereCollider>();
+                trigger.transform.SetParent(socket.transform);
+                trigger.isTrigger = true;
+                Assert.IsNull(XRCommands.SolidSocketWarning(socket));
+                trigger.enabled = false;
+                Assert.IsNotNull(XRCommands.SolidSocketWarning(socket));
+                trigger.enabled = true;
+                trigger.gameObject.SetActive(false);
+                Assert.IsNotNull(XRCommands.SolidSocketWarning(socket));
+                trigger.gameObject.SetActive(true);
+                socket.SetActive(false);
+                Assert.IsNull(XRCommands.SolidSocketWarning(socket));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(socket); }
+        }
+    }
+}

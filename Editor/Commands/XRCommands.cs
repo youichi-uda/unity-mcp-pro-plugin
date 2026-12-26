@@ -358,11 +358,13 @@ namespace UnityMcpPro
             return result;
         }
 
-        /// <summary>A socket that was there with a solid collider. Null when it has a trigger.</summary>
+        /// <summary>A socket that was there with a solid collider. Null when it has a trigger that works once the object itself is active.</summary>
         public static string SolidSocketWarning(GameObject go)
-            => go.GetComponentsInChildren<Collider>(true).Any(c => c.isTrigger) ? null
-                : $"The colliders of '{go.name}' are solid, and a socket only notices what enters a trigger, so nothing can be put into it yet. " +
+            => go.GetComponentsInChildren<Collider>(true).Any(c => c.isTrigger && c.enabled && IsActiveBelow(c.transform, go.transform)) ? null
+                : $"The active colliders of '{go.name}' are solid, and a socket only notices what enters a trigger, so nothing can be put into it yet. " +
                   "Turn on isTrigger of its collider with update_component, or add a trigger that is larger than the solid one with add_collider.";
+
+        private static bool IsActiveBelow(Transform t, Transform root) => t == root || (t.gameObject.activeSelf && IsActiveBelow(t.parent, root));
 
         private static object AddXRController(Dictionary<string, object> p)
         {
