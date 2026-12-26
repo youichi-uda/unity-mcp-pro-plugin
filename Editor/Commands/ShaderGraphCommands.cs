@@ -262,6 +262,10 @@ namespace UnityMcpPro
         {
             bool srp = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline != null;
             string kind = type.ToLowerInvariant();
+            if (kind != "lit" && kind != "unlit" && kind != "sprite")
+                throw new ArgumentException($"Unknown graph type: {type}. Use Lit, Unlit or Sprite. Nothing was created.");
+            if (kind == "sprite" && !srp)
+                throw new ArgumentException("Sprite graphs need URP, and this project uses the Built-in render pipeline. Use Unlit. Nothing was created.");
             Type targetType, subType;
 
             var urpTarget = FindTypeAnywhere("UnityEditor.Rendering.Universal.ShaderGraph.UniversalTarget");
@@ -319,9 +323,9 @@ namespace UnityMcpPro
             if (!path.EndsWith(".shadergraph"))
                 path += ".shadergraph";
             RefuseOverwrite(p, path);
+            var target = CreateTarget(type, out var surface);
             Directory.CreateDirectory(Path.GetDirectoryName(FullPath(path)));
 
-            var target = CreateTarget(type, out var surface);
             var targets = Array.CreateInstance(SGType("UnityEditor.ShaderGraph.Target"), 1);
             targets.SetValue(target, 0);
 
@@ -457,27 +461,49 @@ namespace UnityMcpPro
                 throw new ArgumentException($"Unknown property type: {propertyType}. Supported: {string.Join(", ", typeMap.Keys)}");
 
             var graph = LoadGraph(graphPath);
-            var prop = Activator.CreateInstance(SGType(fullType), true);
-            Set(prop, "displayName", propertyName);
+            var there = ((IEnumerable)Get(graph, "properties")).Cast<object>().Where(x =>
+                (string)Get(x, "displayName") == propertyName || (string)Get(x, "referenceName") == propertyName).ToList();
+            if (there.Count > 1)
+                throw new ArgumentException($"The graph has {there.Count} properties named '{propertyName}'. Use the reference name: {string.Join(", ", there.Select(x => Get(x, "referenceName")))}. Nothing was changed.");
+            bool created = there.Count == 0;
+            if (!created && there[0].GetType() != SGType(fullType))
+                throw new ArgumentException($"The graph already has '{propertyName}', of the type {there[0].GetType().Name}. Use that type to set its default value, or another name. Nothing was changed.");
+            var prop = created ? Activator.CreateInstance(SGType(fullType), true) : there[0];
+            if (created) Set(prop, "displayName", propertyName);
 
             if (!string.IsNullOrEmpty(defaultValue))
             {
                 string kind = propertyType.ToLowerInvariant();
                 if (kind == "color")
                     Set(prop, "value", TypeParser.ParseColor(defaultValue));
-                else if (kind != "texture2d")
+                else if (kind == "texture2d")
+                {
+                    var plain = prop.GetType().GetNestedType("DefaultType");
+                    var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(defaultValue);
+                    if (texture != null) Set(Get(prop, "value"), "texture", texture);
+                    else if (plain != null && Enum.GetNames(plain).Any(n => n.Equals(defaultValue, StringComparison.OrdinalIgnoreCase)))
+                        Set(prop, "defaultType", Enum.Parse(plain, defaultValue, true));
+                    else
+                        throw new ArgumentException($"Texture not found at: {defaultValue}. For a Texture2D, default_value is the asset path of an image" +
+                            (plain != null ? $", or one of {string.Join(", ", Enum.GetNames(plain))}" : "") + ". Nothing was changed.");
+                }
+                else
                 {
                     var nums = defaultValue.Split(',').Select(s => s.Trim())
                         .Select(s => s.Equals("true", StringComparison.OrdinalIgnoreCase) ? 1f
                                    : s.Equals("false", StringComparison.OrdinalIgnoreCase) ? 0f
                                    : float.Parse(s, CultureInfo.InvariantCulture)).ToArray();
+                    int needed = kind == "vector2" ? 2 : kind == "vector3" ? 3 : kind == "vector4" ? 4 : 1;
+                    if (nums.Length < needed)
+                        throw new ArgumentException($"{propertyType} needs {needed} numbers in default_value, not '{defaultValue}'. Nothing was changed.");
                     if (kind == "float") Set(prop, "value", nums[0]);
                     else if (kind == "boolean") Set(prop, "value", nums[0] != 0);
                     else Set(prop, "value", new Vector4(nums.ElementAtOrDefault(0), nums.ElementAtOrDefault(1), nums.ElementAtOrDefault(2), nums.ElementAtOrDefault(3)));
                 }
             }
 
-            Invoke(graph, "AddGraphInput", prop);
+            bool connected = Nodes(graph).Any(n => n.GetType().Name == "PropertyNode" && Equals(Get(n, "property"), prop));
+            if (created) Invoke(graph, "AddGraphInput", prop);
             SaveGraph(graphPath, graph);
 
             var result = new Dictionary<string, object>
@@ -486,8 +512,12 @@ namespace UnityMcpPro
                 { "graph_path", graphPath },
                 { "property_name", (string)Get(prop, "displayName") },
                 { "property_type", propertyType },
-                { "reference_name", (string)Get(prop, "referenceName") }
+                { "reference_name", (string)Get(prop, "referenceName") },
+                { "created", created },
+                { "connected", connected }
             };
+            if (!connected)
+                result["warning"] = "No node uses this property yet, so it does not change the look. Drag it from the Blackboard into the graph in the Shader Graph window and connect it.";
             foreach (var kv in ImportStatus(graphPath)) result[kv.Key] = kv.Value;
             return result;
         }
