@@ -317,6 +317,14 @@ namespace UnityMcpPro
             }
 
             var units = Member.Get(graph, "units");
+            if (!string.IsNullOrEmpty(nodeId))
+            {
+                // connect_script_nodes finds the node by it, also after a restart.
+                var guid = GuidOf(nodeId);
+                if (((System.Collections.IEnumerable)units).Cast<object>().Any(u => Member.Get(u, "guid") is Guid g && g == guid))
+                    throw new ArgumentException($"The graph has a node '{nodeId}' already; nothing was added. Use another node_id.");
+                unit.GetType().GetProperty("guid")?.SetValue(unit, guid);
+            }
             var addUnit = units.GetType().GetMethod("Add", new[] { FindVSType("IUnit") ?? unitType })
                 ?? units.GetType().GetMethod("Add");
             if (addUnit == null)
@@ -439,31 +447,29 @@ namespace UnityMcpPro
             };
         }
 
+        /// <summary>The GUID a node gets for the node_id of add_script_node.</summary>
+        public static Guid GuidOf(string nodeId)
+        {
+            if (Guid.TryParse(nodeId, out var given)) return given;
+            using (var md5 = System.Security.Cryptography.MD5.Create())
+                return new Guid(md5.ComputeHash(System.Text.Encoding.UTF8.GetBytes(nodeId)));
+        }
+
         private static object FindUnitById(List<object> units, string id)
         {
+            // A node_id of add_script_node comes first: it may be "1" or "Update".
+            var named = units.FirstOrDefault(u => Member.Get(u, "guid") is Guid guid && guid == GuidOf(id));
+            if (named != null) return named;
             // Try by index first
             if (int.TryParse(id, out int index) && index >= 0 && index < units.Count)
                 return units[index];
 
-            // Try by guid
-            foreach (var unit in units)
-            {
-                var guidProp = unit.GetType().GetProperty("guid");
-                if (guidProp != null)
-                {
-                    string guid = guidProp.GetValue(unit)?.ToString();
-                    if (guid == id) return unit;
-                }
-            }
-
             // Try matching by type name
-            foreach (var unit in units)
-            {
-                if (unit.GetType().Name.Equals(id, StringComparison.OrdinalIgnoreCase))
-                    return unit;
-            }
-
-            return null;
+            var ofType = units.Where(u => u.GetType().Name.Equals(id, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (ofType.Count > 1)
+                throw new ArgumentException($"The graph has {ofType.Count} nodes of the type '{id}'; nothing was changed. Use the node_id that add_script_node returned: " +
+                    string.Join(", ", ofType.Take(10).Select(u => Member.Get(u, "guid"))));
+            return ofType.FirstOrDefault();
         }
 
         private static object FindPort(object unit, string portName, bool isOutput)

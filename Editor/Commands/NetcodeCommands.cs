@@ -19,17 +19,21 @@ namespace UnityMcpPro
             router.Register("get_network_info", GetNetworkInfo);
         }
 
-        private static Type FindNetcodeType(string typeName)
+        /// <summary>Unity's own type. With `anyMaker` one from elsewhere will do when Unity has none.</summary>
+        private static Type FindNetcodeType(string typeName, bool anyMaker = false)
         {
+            Type other = null;
             foreach (var assembly in AssemblyCompat.GetAssemblies())
             {
                 foreach (var type in assembly.GetTypes())
                 {
-                    if (type.Name == typeName || type.FullName == typeName)
+                    // Mirror and others have a NetworkManager too.
+                    if (type.FullName == typeName || (type.Name == typeName && (type.Namespace ?? "").StartsWith("Unity.")))
                         return type;
+                    if (anyMaker && type.Name == typeName && typeof(Component).IsAssignableFrom(type)) other = type;
                 }
             }
-            return null;
+            return other;
         }
 
         private static object SetupNetworkManager(Dictionary<string, object> p)
@@ -46,7 +50,7 @@ namespace UnityMcpPro
             if (networkManagerType == null)
                 throw new InvalidOperationException(
                     "Netcode for GameObjects not found. Install 'com.unity.netcode.gameobjects' via Package Manager.");
-            var transportType = FindNetcodeType(transport);
+            var transportType = FindNetcodeType(transport, true);
             if (transportType == null || !typeof(Component).IsAssignableFrom(transportType))
                 throw new ArgumentException($"Transport '{transport}' not found; nothing was changed");
 
@@ -197,6 +201,13 @@ namespace UnityMcpPro
                 }
             }
 
+            var texts = (networkVars ?? new List<object>()).OfType<Dictionary<string, object>>().Where(v => GetStringParam(v, "type", "").ToLower() == "string").ToList();
+            if (texts.Count > 0)
+                throw new ArgumentException($"A NetworkVariable can't hold a string ({GetStringParam(texts[0], "name")}); nothing was written. Use FixedString64Bytes (or 32, 128, 512).");
+            needsCollections |= (rpcsList ?? new List<object>()).OfType<Dictionary<string, object>>()
+                .SelectMany(r => r.TryGetValue("params", out var list) && list is List<object> given ? given.OfType<Dictionary<string, object>>() : Enumerable.Empty<Dictionary<string, object>>())
+                .Any(a => GetStringParam(a, "type", "").StartsWith("FixedString"));
+
             var sb = new StringBuilder();
             sb.AppendLine("using Unity.Netcode;");
             sb.AppendLine("using UnityEngine;");
@@ -346,6 +357,7 @@ namespace UnityMcpPro
                 scriptPath = "Assets/" + scriptPath;
 
             RefuseOverwrite(p, scriptPath, sb.ToString());
+            RefuseUncompilable(sb.ToString());
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))

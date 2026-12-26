@@ -23,7 +23,8 @@ namespace UnityMcpPro
             {
                 foreach (var type in assembly.GetTypes())
                 {
-                    if (type.Name == typeName)
+                    // Other SDKs have types with the same short name.
+                    if (type.Name == typeName && (type.Namespace ?? "").StartsWith("Unity"))
                         return type;
                 }
             }
@@ -309,7 +310,9 @@ namespace UnityMcpPro
             if (needsCollider && go.GetComponent<Collider>() == null)
             {
                 // Add a BoxCollider by default
-                Undo.AddComponent<BoxCollider>(go);
+                var box = Undo.AddComponent<BoxCollider>(go);
+                // A socket notices what is held into it, and is not hit by it.
+                if (interactionType == "Socket") box.isTrigger = true;
             }
 
             // Add Rigidbody if needed
