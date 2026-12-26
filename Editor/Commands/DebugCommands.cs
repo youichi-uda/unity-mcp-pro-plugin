@@ -94,7 +94,7 @@ namespace UnityMcpPro
                 if (fi.IsSpecialName) continue;
                 try
                 {
-                    fields[fi.Name] = SerializeRuntimeValue(fi.GetValue(comp));
+                    fields[fi.Name] = RuntimeValue(fi.GetValue(comp));
                 }
                 catch (Exception ex)
                 {
@@ -114,7 +114,7 @@ namespace UnityMcpPro
                     continue;
                 try
                 {
-                    properties[pi.Name] = SerializeRuntimeValue(pi.GetValue(comp));
+                    properties[pi.Name] = RuntimeValue(pi.GetValue(comp));
                 }
                 catch
                 {
@@ -196,6 +196,11 @@ namespace UnityMcpPro
                 convertedArgs = args?.Select(a => (object)a).ToArray() ?? new object[0];
             }
 
+            // Only what really changes is kept, so a method that just reads leaves the scene unchanged.
+            if (!EditorApplication.isPlaying)
+                foreach (var c in go.GetComponents<Component>())
+                    if (c != null) RecordUndo(c, $"Call {componentName}.{methodName}");
+
             object returnVal;
             try
             {
@@ -206,14 +211,27 @@ namespace UnityMcpPro
                 throw new Exception($"Method threw: {tie.InnerException?.Message ?? tie.Message}");
             }
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "gameObject", go.name },
                 { "component", componentName },
-                { "method", methodName },
-                { "returnValue", SerializeRuntimeValue(returnVal) }
+                { "method", methodName }
             };
+            // Calling a coroutine only prepares it. Its code runs once it is started.
+            if (returnVal is System.Collections.IEnumerator routine)
+            {
+                if (!EditorApplication.isPlaying)
+                    throw new InvalidOperationException($"{methodName} is a coroutine, and coroutines only run in Play Mode; none of its code has run. Call play_scene first.");
+                if (!(comp is MonoBehaviour owner) || !owner.gameObject.activeInHierarchy)
+                    throw new InvalidOperationException($"{methodName} is a coroutine, and '{go.name}' is not active, so it can't be started; none of its code has run.");
+                owner.StartCoroutine(routine);
+                result["returnValue"] = "coroutine started";
+                result["coroutine_started"] = true;
+                return result;
+            }
+            result["returnValue"] = RuntimeValue(returnVal);
+            return result;
         }
 
         // -----------------------------------------------------------------
@@ -305,6 +323,49 @@ namespace UnityMcpPro
         // -----------------------------------------------------------------
         // Helpers
         // -----------------------------------------------------------------
+        private const int MaxItems = 50;
+
+        /// <summary>
+        /// Lists, dictionaries and the project's own data classes with what is in them; everything else as text.
+        /// </summary>
+        public static object RuntimeValue(object val, int depth = 0)
+        {
+            if (val == null || val is string || val is UnityEngine.Object || depth > 3) return SerializeRuntimeValue(val);
+            var type = val.GetType();
+
+            if (val is System.Collections.IDictionary map)
+            {
+                var entries = new Dictionary<string, object>();
+                foreach (System.Collections.DictionaryEntry e in map)
+                {
+                    if (entries.Count == MaxItems) { entries["..."] = $"{map.Count - MaxItems} more"; break; }
+                    entries[SerializeRuntimeValue(e.Key)] = RuntimeValue(e.Value, depth + 1);
+                }
+                return entries;
+            }
+            // Only what has a length: going through an iterator would run the game's code.
+            var length = type.IsArray ? typeof(Array).GetProperty("Length") : type.GetProperty("Count", typeof(int)) ?? type.GetProperty("Length", typeof(int));
+            if (length != null && val is System.Collections.IEnumerable many)
+            {
+                var items = new List<object>();
+                foreach (var item in many)
+                {
+                    if (items.Count == MaxItems) { items.Add($"... {(int)length.GetValue(val) - MaxItems} more"); break; }
+                    items.Add(RuntimeValue(item, depth + 1));
+                }
+                return items;
+            }
+            if (type.IsSerializable && !type.IsPrimitive && !type.IsEnum && !(val is Delegate) &&
+                !(type.Namespace ?? "").StartsWith("System") && !(type.Namespace ?? "").StartsWith("Unity") &&
+                type.GetMethod("ToString", Type.EmptyTypes)?.DeclaringType is Type d && (d == typeof(object) || d == typeof(ValueType)))
+            {
+                var parts = new Dictionary<string, object>();
+                foreach (var field in CustomEditorCommands.SerializedFields(type)) parts[field.Name] = RuntimeValue(field.GetValue(val), depth + 1);
+                if (parts.Count > 0) return parts;
+            }
+            return SerializeRuntimeValue(val);
+        }
+
         private static string SerializeRuntimeValue(object val)
         {
             if (val == null) return "null";
