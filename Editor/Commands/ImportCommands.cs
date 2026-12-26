@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -169,12 +170,20 @@ namespace UnityMcpPro
 
             importer.SaveAndReimport();
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "path", path },
                 { "message", $"Texture import settings updated and reimported: {path}" }
             };
+            if (maxSize > 0 || !string.IsNullOrEmpty(compression))
+            {
+                var own = new[] { "Standalone", "Android", "iPhone", "WebGL", "tvOS", "VisionOS", "Windows Store Apps", "PS4", "PS5", "XboxOne", "GameCoreScarlett", "Switch", "Switch2" }
+                    .Where(n => importer.GetPlatformTextureSettings(n).overridden).Select(n => n == "iPhone" ? "iOS" : n).ToList();
+                if (own.Count > 0)
+                    result["warning"] = $"max_size and compression were set for the default platform. This texture has its own settings for {string.Join(", ", own)}, and there nothing changed.";
+            }
+            return result;
         }
 
         private static object SetModelImport(Dictionary<string, object> p)

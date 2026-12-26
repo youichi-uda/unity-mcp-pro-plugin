@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -220,7 +221,9 @@ namespace UnityMcpPro
                 throw new System.ArgumentException("query is required");
 
             string[] defaultExtensions = { ".cs", ".json", ".xml", ".yaml", ".txt", ".shader" };
-            var extensionsList = GetStringListParam(p, "extensions") ?? defaultExtensions;
+            // "cs", ".cs" and "*.cs" are the same
+            var extensionsList = (GetStringListParam(p, "extensions") ?? defaultExtensions)
+                .Select(e => "." + e.Trim().TrimStart('*').TrimStart('.').ToLowerInvariant()).ToArray();
 
             string rootPath = ResolveAssetsDir(relativePath);
 
@@ -232,20 +235,26 @@ namespace UnityMcpPro
             if (useRegex)
                 regex = new System.Text.RegularExpressions.Regex(query, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
-            SearchFilesRecursive(rootPath, query, regex, extensionsList, results, maxResults);
+            var unread = new List<string>();
+            int searched = 0;
+            SearchFilesRecursive(rootPath, query, regex, extensionsList, results, maxResults, unread, ref searched);
 
-            return new Dictionary<string, object>
+            var answer = new Dictionary<string, object>
             {
                 { "query", query },
                 { "count", results.Count },
                 { "capped", results.Count >= maxResults },
+                { "filesSearched", searched },
                 { "results", results }
             };
+            if (unread.Count > 0) answer["unreadFiles"] = unread;
+            if (searched == 0) answer["warning"] = $"No file with the extension {string.Join(", ", extensionsList)} is in {(string.IsNullOrEmpty(relativePath) ? "Assets" : relativePath)}, so nothing was searched.";
+            return answer;
         }
 
         private static void SearchFilesRecursive(string dir, string query,
             System.Text.RegularExpressions.Regex regex, string[] extensions,
-            List<object> results, int maxResults)
+            List<object> results, int maxResults, List<string> unread, ref int searched)
         {
             if (results.Count >= maxResults) return;
 
@@ -257,7 +266,7 @@ namespace UnityMcpPro
                 bool extMatch = false;
                 foreach (var e in extensions)
                 {
-                    if (ext == e.ToLower() || ext == e.TrimStart('*').ToLower())
+                    if (ext == e)
                     {
                         extMatch = true;
                         break;
@@ -267,7 +276,8 @@ namespace UnityMcpPro
 
                 try
                 {
-                    string content = File.ReadAllText(file);
+                    string content = ScriptCommands.ReadText(file, out _);
+                    searched++;
                     string[] lines = content.Split('\n');
 
                     for (int i = 0; i < lines.Length; i++)
@@ -292,14 +302,17 @@ namespace UnityMcpPro
                         }
                     }
                 }
-                catch { }
+                catch (System.Exception ex) when (ex is IOException || ex is System.UnauthorizedAccessException || ex is System.InvalidOperationException)
+                {
+                    unread.Add(file.Replace('\\', '/').Replace(Application.dataPath, "Assets"));
+                }
             }
 
             foreach (var subDir in Directory.GetDirectories(dir))
             {
                 if (results.Count >= maxResults) break;
                 if (Path.GetFileName(subDir).StartsWith(".")) continue;
-                SearchFilesRecursive(subDir, query, regex, extensions, results, maxResults);
+                SearchFilesRecursive(subDir, query, regex, extensions, results, maxResults, unread, ref searched);
             }
         }
 
@@ -373,7 +386,7 @@ namespace UnityMcpPro
                     throw new System.ArgumentException($"Unknown category: {category}. Use: player, quality, physics, time");
             }
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "category", category },
@@ -381,6 +394,19 @@ namespace UnityMcpPro
                 { "value", strVal },
                 { "message", $"Set {category}.{key} = {strVal}" }
             };
+            if (category.ToLower() == "quality")
+            {
+                string level = QualitySettings.names[QualitySettings.GetQualityLevel()];
+                result["quality_level"] = level;
+                var notes = new List<string>();
+                if (QualitySettings.names.Length > 1)
+                    notes.Add($"Only the current quality level '{level}' was changed. Platforms that start with another level don't get this.");
+                var pipeline = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline;
+                if (pipeline != null && key.ToLower() != "vsynccount")
+                    notes.Add($"The render pipeline does not look at this value but at its own asset ({pipeline.name}); use set_render_pipeline_settings.");
+                if (notes.Count > 0) result["warning"] = string.Join(" ", notes);
+            }
+            return result;
         }
 
         private static object GetResourcePreview(Dictionary<string, object> p)
@@ -408,6 +434,7 @@ namespace UnityMcpPro
                 retries--;
             }
 
+            bool iconOnly = preview == null;
             if (preview == null)
             {
                 // Fallback: try mini thumbnail
@@ -439,7 +466,7 @@ namespace UnityMcpPro
 
             UnityEngine.Object.DestroyImmediate(resized);
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "image", base64 },
                 { "path", path },
@@ -447,6 +474,10 @@ namespace UnityMcpPro
                 { "width", width },
                 { "height", height }
             };
+            if (iconOnly)
+                result["warning"] = $"This is only the icon of the type {asset.GetType().Name}, not a picture of the asset. Unity makes previews in the background: " +
+                    "call again in a few seconds. Some types never get one.";
+            return result;
         }
     }
 }
