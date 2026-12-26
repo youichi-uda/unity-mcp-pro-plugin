@@ -38,15 +38,12 @@ namespace UnityMcpPro
             if (controller == null)
                 throw new ArgumentException($"Animator controller not found at: {controllerPath}");
 
-            BlendTreeType blendType;
-            switch (blendTypeStr)
-            {
-                case "SimpleDirectional2D": blendType = BlendTreeType.SimpleDirectional2D; break;
-                case "FreeformDirectional2D": blendType = BlendTreeType.FreeformDirectional2D; break;
-                case "FreeformCartesian2D": blendType = BlendTreeType.FreeformCartesian2D; break;
-                case "Simple1D":
-                default: blendType = BlendTreeType.Simple1D; break;
-            }
+            if (!Enum.TryParse<BlendTreeType>(blendTypeStr, true, out var blendType) || !Enum.IsDefined(typeof(BlendTreeType), blendType))
+                throw new ArgumentException($"Unknown blend_type: {blendTypeStr}. Use {string.Join(", ", Enum.GetNames(typeof(BlendTreeType)))}. Nothing was changed.");
+            bool flat = blendType != BlendTreeType.Simple1D && blendType != BlendTreeType.Direct;
+            foreach (var param in controller.parameters)
+                if ((param.name == parameter || flat && param.name == parameter + "Y") && param.type != AnimatorControllerParameterType.Float)
+                    throw new ArgumentException($"The parameter '{param.name}' is of type {param.type}, and a blend tree only works with a Float. Use another name. Nothing was changed.");
 
             // Find the state across all layers
             AnimatorState targetState = null;
@@ -91,7 +88,7 @@ namespace UnityMcpPro
             blendTree.blendParameter = parameter;
 
             // For 2D blend trees, set the second parameter to the same by default
-            if (blendType != BlendTreeType.Simple1D)
+            if (flat)
             {
                 blendTree.blendParameterY = parameter + "Y";
                 bool paramYExists = false;
@@ -111,20 +108,29 @@ namespace UnityMcpPro
 
             // Add blend tree as sub-asset of the controller
             AssetDatabase.AddObjectToAsset(blendTree, controllerPath);
+            var replaced = targetState.motion;
+            RecordUndo(targetState, "Create Blend Tree");
             targetState.motion = blendTree;
 
             EditorUtility.SetDirty(controller);
             AssetDatabase.SaveAssets();
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "controller", controller.name },
                 { "state", stateName },
-                { "blendType", blendTypeStr },
+                { "blendType", blendType.ToString() },
                 { "parameter", parameter },
                 { "layer", foundLayer }
             };
+            if (flat) result["parameterY"] = blendTree.blendParameterY;
+            if (replaced != null)
+            {
+                result["replacedMotion"] = replaced.name;
+                result["warning"] = $"State '{stateName}' played '{replaced.name}' before and now plays the new, empty blend tree. Add '{replaced.name}' to it with set_blend_tree_motion if it is still needed.";
+            }
+            return result;
         }
 
         private static object SetBlendTreeMotion(Dictionary<string, object> p)
