@@ -58,6 +58,7 @@ namespace UnityMcpPro
             var light = FindOrCreateDirectionalLight();
             RecordUndo(light, "Apply Lighting Preset");
             RecordUndo(light.transform, "Apply Lighting Preset");
+            LightingCommands.RecordRenderSettings("Apply Lighting Preset");
 
             string appliedPreset = preset;
 
@@ -187,14 +188,21 @@ namespace UnityMcpPro
 
             EditorUtility.SetDirty(light);
 
-            return new Dictionary<string, object>
+            var sky = RenderSettings.skybox;
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "preset", appliedPreset },
+                { "skybox", sky != null ? sky.name : "none" },
                 { "lightRotation", $"{light.transform.eulerAngles.x},{light.transform.eulerAngles.y},{light.transform.eulerAngles.z}" },
                 { "lightColor", $"Color({light.color.r},{light.color.g},{light.color.b},{light.color.a})" },
                 { "lightIntensity", light.intensity }
             };
+            string lower = preset.ToLower();
+            if (sky != null && (lower == "night_moonlit" || lower == "overcast_cloudy" || lower == "blue_hour"))
+                result["warning"] = $"The preset sets the light, the ambient light and the fog, not the sky: '{sky.name}' is still drawn, which can look like day. " +
+                    "To change it, use set_skybox (procedural_color makes a sky material of its own, whose _Exposure can then be lowered with set_material_property).";
+            return result;
         }
 
         private static object SetFogSettings(Dictionary<string, object> p)
@@ -207,6 +215,7 @@ namespace UnityMcpPro
             float startDistance = GetFloatParam(p, "start_distance", -1f);
             float endDistance = GetFloatParam(p, "end_distance", -1f);
 
+            LightingCommands.RecordRenderSettings("Set Fog Settings");
             RenderSettings.fog = enabled;
 
             if (!string.IsNullOrEmpty(modeStr))
