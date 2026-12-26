@@ -48,20 +48,33 @@ namespace UnityMcpPro
             }
 
             var buildMethod = surfaceType.GetMethod("BuildNavMesh", Type.EmptyTypes);
+            var removeMethod = surfaceType.GetMethod("RemoveData", Type.EmptyTypes);
+            var addMethod = surfaceType.GetMethod("AddData", Type.EmptyTypes);
             var dataProp = surfaceType.GetProperty("navMeshData");
+            var empty = new List<string>();
+            var disabled = new List<string>();
             var results = new List<object>();
             foreach (var surface in surfaces)
             {
                 var comp = (Component)surface;
                 RecordUndo(comp, "MCP: Bake NavMesh");
                 string oldPath = AssetDatabase.GetAssetPath(dataProp?.GetValue(surface) as UnityEngine.Object);
+                // Unity counts the triangles of all surfaces together, so this one's are what its bake adds.
+                removeMethod?.Invoke(surface, null);
+                int others = CountTriangles();
                 buildMethod.Invoke(surface, null);
+                bool inUse = !(comp is Behaviour behaviour) || behaviour.isActiveAndEnabled;
+                if (inUse) addMethod?.Invoke(surface, null); // if the bake gave no data, the old data goes back
+                int own = CountTriangles() - others;
                 string assetPath = SaveNavMeshData(comp, dataProp);
                 var entry = new Dictionary<string, object>
                 {
                     { "gameObject", GetGameObjectPath(comp.gameObject) },
-                    { "asset", assetPath }
+                    { "asset", assetPath },
+                    { "triangles", own }
                 };
+                if (!inUse) disabled.Add(GetGameObjectPath(comp.gameObject));
+                else if (own == 0) empty.Add(GetGameObjectPath(comp.gameObject));
                 // Other scenes may use it, so it is not deleted.
                 if (!string.IsNullOrEmpty(oldPath) && oldPath != assetPath) entry["previousAsset"] = oldPath;
                 results.Add(entry);
@@ -69,7 +82,7 @@ namespace UnityMcpPro
                 UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(comp.gameObject.scene);
             }
 
-            int triangles = NavMesh.CalculateTriangulation().indices.Length / 3;
+            int triangles = CountTriangles();
             var result = new Dictionary<string, object>
             {
                 { "success", true },
@@ -78,11 +91,18 @@ namespace UnityMcpPro
                 { "triangles", triangles },
                 { "message", $"NavMesh bake completed ({results.Count} surface(s))" }
             };
-            if (triangles == 0)
-                result["warning"] = "The NavMesh is empty, so agents can't move. The surface found no floor: check that the scene has meshes or terrain that are active, in the layers and area " +
-                    "that the NavMeshSurface collects, not steeper than the agent's slope, and larger than its radius.";
+            var warnings = new List<string>();
+            if (empty.Count > 0)
+                warnings.Add((triangles == 0 ? "The NavMesh is empty, so agents can't move." : $"The NavMesh of {string.Join(", ", empty)} is empty, so the agents it is for can't move there.") +
+                    " The surface found no floor: check that the scene has meshes or terrain that are active, in the layers and area " +
+                    "that the NavMeshSurface collects, not steeper than the agent's slope, and larger than its radius.");
+            if (disabled.Count > 0)
+                warnings.Add($"The NavMeshSurface of {string.Join(", ", disabled)} is disabled, so its NavMesh is not used until it is enabled.");
+            if (warnings.Count > 0) result["warning"] = string.Join(" ", warnings);
             return result;
         }
+
+        private static int CountTriangles() => NavMesh.CalculateTriangulation().indices.Length / 3;
 
         // BuildNavMesh() only creates in-memory NavMeshData; the Inspector's Bake button
         // also writes it to an asset. Do the same so the bake survives a scene reload.

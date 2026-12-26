@@ -118,6 +118,15 @@ namespace UnityMcpPro
             EditorUtility.SetDirty(rigBuilder);
         }
 
+        /// <summary>A layer can be switched off in the Inspector of the RigBuilder, and may be on purpose. Null when it runs.</summary>
+        private static string InactiveLayerWarning(GameObject root, Transform rig)
+        {
+            foreach (var layer in (System.Collections.IList)Member.Get(EnsureRigBuilder(root), "layers"))
+                if (Member.Get(layer, "rig") is Component c && c != null && c.transform == rig && Member.Get(layer, "active") is bool active)
+                    return active ? null : $"The layer of '{rig.name}' is switched off in the RigBuilder of {root.name}, so the constraint does nothing until it is ticked there, under Rig Layers.";
+            return null;
+        }
+
         private static object AddRigConstraint(Dictionary<string, object> p)
         {
             ThrowIfPlaying("add_rig_constraint");
@@ -158,8 +167,12 @@ namespace UnityMcpPro
                 { "target_bone", constraintBone.name },
                 { "references", references.ToDictionary(r => r.Key, r => (object)r.Value.name) }
             };
-            if (source == null)
-                result["warning"] = "No source was given, so the constraint has nothing to follow and does nothing yet.";
+            var warnings = new[]
+            {
+                source == null ? "No source was given, so the constraint has nothing to follow and does nothing yet." : null,
+                InactiveLayerWarning(root, rigTransform)
+            }.Where(w => w != null).ToArray();
+            if (warnings.Length > 0) result["warning"] = string.Join(" ", warnings);
             return result;
         }
 
@@ -309,7 +322,7 @@ namespace UnityMcpPro
                 { "m_Hint", ikHintGo.transform }
             }, null).gameObject;
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "chain", chain },
@@ -320,6 +333,9 @@ namespace UnityMcpPro
                 { "mid_bone", midBone.name },
                 { "tip_bone", tipBone.name }
             };
+            string warning = InactiveLayerWarning(root, rigTransform);
+            if (warning != null) result["warning"] = warning;
+            return result;
         }
 
         private static object GetRigInfo(Dictionary<string, object> p)

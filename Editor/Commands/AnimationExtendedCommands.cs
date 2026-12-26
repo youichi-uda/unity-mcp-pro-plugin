@@ -128,7 +128,9 @@ namespace UnityMcpPro
             if (replaced != null)
             {
                 result["replacedMotion"] = replaced.name;
-                result["warning"] = $"State '{stateName}' played '{replaced.name}' before and now plays the new, empty blend tree. Add '{replaced.name}' to it with set_blend_tree_motion if it is still needed.";
+                result["warning"] = $"State '{stateName}' played '{replaced.name}' before and now plays the new, empty blend tree. " +
+                    (replaced is BlendTree old ? $"That was a blend tree with {old.children.Length} motion(s). To get it back, use perform_undo now."
+                        : $"Add '{replaced.name}' to it with set_blend_tree_motion if it is still needed.");
             }
             return result;
         }

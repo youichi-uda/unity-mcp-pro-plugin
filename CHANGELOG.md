@@ -49,8 +49,9 @@ A second pass over the same problem as 1.5.3: tools that answered "success" but 
 - Visual Scripting: `node_id` can be used in `connect_script_nodes`.
 
 ### Fixed: materials, lighting and what you see
-- `assign_material` refuses a call that would leave a slot empty. Emission and other options of `create_material` and `set_material_property` take effect. `set_shader_property` changes the default of a property that exists instead of adding it again.
+- `assign_material` refuses a slot that does not exist, and names the slots that are still empty. Emission and other options of `create_material` and `set_material_property` take effect. `set_shader_property` changes the default of a property that exists instead of adding it again.
 - `bake_lighting` says how the bake went (`status`). Lighting tools mark the scene as changed, and presets can be undone.
+- `create_shader` puts the file in `Assets` when the path lacks it, and says when Unity did not load the shader. In Shader Graph, choosing a built-in texture default such as `Black` takes the old image out.
 - `align_scene_view`: front and back were swapped. `set_scene_view_camera` and `frame_object` move the camera to the exact place, and `instant` works.
 - Screenshots keep the shape of the Game view, and `compare_screenshots` refuses pictures of different sizes.
 - `add_ui_element` uses Unity's standard pictures, so new buttons and panels look like the ones from the menu, and it can make scrollbars and empty objects. Padding and alignment in `add_ui_layout` and `set_ui_text` work.
@@ -58,13 +59,14 @@ A second pass over the same problem as 1.5.3: tools that answered "success" but 
 ### Fixed: physics, animation, audio and terrain
 - `add_collider` says which colliders were there before, and makes a mesh collider convex when it is a trigger. `raycast_test` sees objects that were just moved, and it, `set_collision_matrix` and `get_physics_layers` work with 2D physics too.
 - `create_animation_clip` keeps the length you ask for, and `create_blend_tree` can make Direct trees. Timeline tools refuse a call that would change nothing, and list what a track is really bound to.
-- `set_audio_mixer_param` saves the value in the mixer. `set_terrain_heightmap` no longer flattens the terrain when the mode is missing. `bake_navmesh` warns when nothing was baked.
-- `create_sprite_atlas` names sources that do not exist. `setup_ik` and `add_rig_constraint` add the rig to the Rig Builder. Volume tools warn when Post Processing is off on the camera.
+- `set_audio_mixer_param` saves the value in the mixer. `set_terrain_heightmap` no longer flattens the terrain when the mode is missing, and no longer raises the middle of the terrain when the center you give is outside it. `bake_navmesh` names each surface that found no floor.
+- `create_sprite_atlas` names sources that do not exist. `setup_ik` and `add_rig_constraint` add the rig to the Rig Builder, and say when its layer is switched off there. Volume tools warn when Post Processing is off on the camera.
 
 ### Changed: some calls that used to go through now return an error
 - `add_gameobject` with an unknown type, `batch_set_static` with an unknown flag, build scenes that do not exist, and scripts that would not compile, or whose class name is taken.
 - `create_string_table` for a table that exists. `create_network_behaviour` with a `string` variable, which Netcode can't send; use `FixedString64Bytes`.
 - `move_gameobject` for parts of a prefab instance, `click_button_by_text` for a button that is inactive or cannot be pressed, and `play_scene` while scripts have compile errors.
+- `create_shader_graph` in a project that uses HDRP, also when the URP package is installed. `add_timeline_clip` with a start below 0 or a duration of 0.
 - Unknown shader types, UI element types, alignments and constraints. They were ignored, or something else was made.
 
 ### Known limits

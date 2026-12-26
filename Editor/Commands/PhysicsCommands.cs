@@ -128,7 +128,8 @@ namespace UnityMcpPro
                 foreach (var c in constraintsStr.Split(','))
                 {
                     if (string.IsNullOrWhiteSpace(c)) continue;
-                    if (!Enum.TryParse<RigidbodyConstraints>(c.Trim(), true, out var parsed))
+                    // A sum such as 80 is fine, but not a bit that stands for nothing.
+                    if (!Enum.TryParse<RigidbodyConstraints>(c.Trim(), true, out var parsed) || (parsed & ~RigidbodyConstraints.FreezeAll) != 0)
                         throw new ArgumentException($"Unknown constraint: {c.Trim()}. Use {string.Join(", ", Enum.GetNames(typeof(RigidbodyConstraints)))}. Nothing was changed.");
                     constraints |= parsed;
                 }
