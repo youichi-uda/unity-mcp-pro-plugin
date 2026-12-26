@@ -177,8 +177,11 @@ namespace UnityMcpPro
                         flags = (StaticEditorFlags)(-1);
                         break;
                     }
-                    if (Enum.TryParse<StaticEditorFlags>(name.Trim(), true, out var parsed))
-                        flags |= parsed;
+                    if (name.Trim().Equals("Nothing", StringComparison.OrdinalIgnoreCase)) continue;
+                    // Left out, it would clear the flags of the objects.
+                    if (int.TryParse(name, out _) || !Enum.TryParse<StaticEditorFlags>(name.Trim(), true, out var parsed))
+                        throw new ArgumentException($"Unknown static flag: {name}. Use Everything, Nothing, {string.Join(", ", Enum.GetNames(typeof(StaticEditorFlags)))}. Nothing was changed.");
+                    flags |= parsed;
                 }
             }
 
