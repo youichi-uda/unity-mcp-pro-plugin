@@ -24,14 +24,25 @@ namespace UnityMcpPro
             router.Register("assert_screen_text", AssertScreenText);
             router.Register("run_stress_test", RunStressTest);
             router.Register("get_test_report", GetTestReport);
+
+            // Play Mode reloads the scripts, and the asserts made before it are still wanted after it.
+            _testResults.AddRange(((JsonHelper.Parse(SessionState.GetString(ResultsKey, "[]")) as List<object>) ?? new List<object>()).OfType<Dictionary<string, object>>());
+            AssemblyReloadEvents.beforeAssemblyReload += () =>
+                SessionState.SetString(ResultsKey, JsonHelper.Serialize(_testResults.Skip(Math.Max(0, _testResults.Count - 500)).Cast<object>().ToList()));
         }
+
+        private const string ResultsKey = "UnityMcpPro.TestResults";
 
         private static object RunTests(Dictionary<string, object> p)
         {
-            // Auto-save dirty scene before running tests to avoid save dialog
-            var currentScene = SceneManager.GetActiveScene();
-            if (currentScene.isDirty && !string.IsNullOrEmpty(currentScene.path))
-                EditorSceneManager.SaveScene(currentScene);
+            if (EditorApplication.isCompiling || EditorApplication.isUpdating)
+                throw new InvalidOperationException("Scripts are compiling / assets are importing, so the tests would run with the old code. " +
+                    "Wait until get_play_state reports isCompiling=false, then call run_unity_tests again.");
+            if (EditorUtility.scriptCompilationFailed)
+                throw new InvalidOperationException("The scripts have compile errors, so the tests would run with the old code. get_compilation_errors lists them.");
+
+            // The test runner asks about unsaved scenes with a dialog
+            var autoSaved = SceneCommands.SaveBeforePlay();
 
             string testMode = GetStringParam(p, "test_mode", "edit");
             string filter = GetStringParam(p, "filter");
@@ -42,6 +53,7 @@ namespace UnityMcpPro
             // arrive after the domain reload; read them with get_test_report.
             var summary = UnityTestRunCollector.Run(testMode, filter, category);
             summary["success"] = true;
+            if (autoSaved.Count > 0) summary["auto_saved"] = autoSaved;
             if (testMode == "play")
                 summary["message"] = "PlayMode tests started; call get_test_report for results when state is 'completed'.";
             return summary;

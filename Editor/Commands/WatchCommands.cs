@@ -26,7 +26,11 @@ namespace UnityMcpPro
             public double NumericMax = double.MinValue;
             public double NumericSum;
             public int NumericCount;
+
+
         }
+
+        private const string WatchesKey = "UnityMcpPro.Watches";
 
         private struct WatchSample
         {
@@ -42,6 +46,76 @@ namespace UnityMcpPro
             router.Register("watch_property", WatchProperty);
             router.Register("unwatch_property", UnwatchProperty);
             router.Register("get_watch_values", GetWatchValues);
+
+            // Entering Play Mode reloads the scripts. The watches go on after it.
+            foreach (var saved in ((JsonHelper.Parse(SessionState.GetString(WatchesKey, "[]")) as List<object>) ?? new List<object>()).OfType<Dictionary<string, object>>())
+                _watches.Add(Restore(saved));
+            KeepWatching();
+            AssemblyReloadEvents.beforeAssemblyReload += () =>
+                SessionState.SetString(WatchesKey, JsonHelper.Serialize(_watches.Select(Save).Cast<object>().ToList()));
+        }
+
+        private static void KeepWatching()
+        {
+            if (_updateRegistered || _watches.Count == 0) return;
+            EditorApplication.update += WatchUpdate;
+            _updateRegistered = true;
+        }
+
+        private static Dictionary<string, object> Save(PropertyWatch w)
+        {
+            var saved = new Dictionary<string, object>
+            {
+                { "label", w.Label }, { "target", w.TargetPath }, { "component", w.ComponentName }, { "property", w.PropertyName },
+                { "interval", w.Interval }, { "value", w.CurrentValue }, { "violations", w.Violations.Cast<object>().ToList() },
+                { "times", w.History.Select(s => (object)s.Time).ToList() }, { "values", w.History.Select(s => (object)s.Value).ToList() },
+                { "count", w.NumericCount }
+            };
+            if (w.ThresholdMin.HasValue) saved["threshold_min"] = w.ThresholdMin.Value;
+            if (w.ThresholdMax.HasValue) saved["threshold_max"] = w.ThresholdMax.Value;
+            if (w.NumericCount > 0)
+            {
+                saved["min"] = w.NumericMin;
+                saved["max"] = w.NumericMax;
+                saved["sum"] = w.NumericSum;
+            }
+            return saved;
+        }
+
+        private static PropertyWatch Restore(Dictionary<string, object> saved)
+        {
+            var w = new PropertyWatch
+            {
+                Label = GetStringParam(saved, "label"), TargetPath = GetStringParam(saved, "target"),
+                ComponentName = GetStringParam(saved, "component"), PropertyName = GetStringParam(saved, "property"),
+                Interval = GetFloatParam(saved, "interval", 0.5f), CurrentValue = GetStringParam(saved, "value"),
+                NumericCount = GetIntParam(saved, "count")
+            };
+            if (saved.ContainsKey("threshold_min")) w.ThresholdMin = GetFloatParam(saved, "threshold_min");
+            if (saved.ContainsKey("threshold_max")) w.ThresholdMax = GetFloatParam(saved, "threshold_max");
+            if (w.NumericCount > 0)
+            {
+                w.NumericMin = Convert.ToDouble(saved["min"], Invariant);
+                w.NumericMax = Convert.ToDouble(saved["max"], Invariant);
+                w.NumericSum = Convert.ToDouble(saved["sum"], Invariant);
+            }
+            w.Violations.AddRange((saved["violations"] as List<object> ?? new List<object>()).Select(v => v?.ToString()));
+            var times = saved["times"] as List<object> ?? new List<object>();
+            var values = saved["values"] as List<object> ?? new List<object>();
+            for (int i = 0; i < Math.Min(times.Count, values.Count); i++)
+                w.History.Add(new WatchSample { Time = Convert.ToSingle(times[i], Invariant), Value = values[i]?.ToString() });
+            return w;
+        }
+
+        private static readonly System.Globalization.CultureInfo Invariant = System.Globalization.CultureInfo.InvariantCulture;
+
+        /// <summary>The same text on every PC: 0.5, not 0,5.</summary>
+        private static string TextOf(object value) => value == null ? "null" : Convert.ToString(value, Invariant);
+
+        private static bool IsNumber(object value, out double number)
+        {
+            number = 0;
+            return !(value is Enum) && double.TryParse(TextOf(value), System.Globalization.NumberStyles.Float, Invariant, out number);
         }
 
         private static object WatchProperty(Dictionary<string, object> p)
@@ -66,11 +140,19 @@ namespace UnityMcpPro
             var go = FindGameObject(target);
             var comp = FindComponent(go, component);
 
-            // Verify property exists
-            var propInfo = comp.GetType().GetProperty(property, BindingFlags.Public | BindingFlags.Instance);
-            var fieldInfo = propInfo == null ? comp.GetType().GetField(property, BindingFlags.Public | BindingFlags.Instance) : null;
-            if (propInfo == null && fieldInfo == null)
-                throw new ArgumentException($"Property '{property}' not found on {component}");
+            // "position.y" reads a part of a value.
+            object now = null;
+            try { now = Member.Get(comp, property); }
+            catch (MissingMemberException)
+            {
+                throw new ArgumentException($"Property '{property}' not found on {component} (it has to be public; parts are written as position.y)");
+            }
+            catch (InvalidOperationException) { } // null for now
+            catch (TargetInvocationException) { }
+            bool limits = p.ContainsKey("threshold_min") || p.ContainsKey("threshold_max");
+            if (limits && now != null && !IsNumber(now, out _))
+                throw new ArgumentException($"'{property}' is a {now.GetType().Name}, and a threshold needs a number, so it would never be reported. " +
+                    (now is Vector2 || now is Vector3 || now is Quaternion || now is Vector4 ? $"Watch {property}.x or {property}.y instead." : "Watch a number, or leave the threshold out."));
 
             // Remove existing watch with same label
             _watches.RemoveAll(w => w.Label == label);
@@ -92,12 +174,7 @@ namespace UnityMcpPro
 
             _watches.Add(watch);
 
-            // Ensure update callback is registered
-            if (!_updateRegistered)
-            {
-                EditorApplication.update += WatchUpdate;
-                _updateRegistered = true;
-            }
+            KeepWatching();
 
             return new Dictionary<string, object>
             {
@@ -226,18 +303,8 @@ namespace UnityMcpPro
                         continue;
                     }
 
-                    object val = null;
-                    var propInfo = comp.GetType().GetProperty(w.PropertyName, BindingFlags.Public | BindingFlags.Instance);
-                    if (propInfo != null)
-                        val = propInfo.GetValue(comp);
-                    else
-                    {
-                        var fieldInfo = comp.GetType().GetField(w.PropertyName, BindingFlags.Public | BindingFlags.Instance);
-                        if (fieldInfo != null)
-                            val = fieldInfo.GetValue(comp);
-                    }
-
-                    string valStr = val?.ToString() ?? "null";
+                    object val = Member.Get(comp, w.PropertyName);
+                    string valStr = TextOf(val);
                     w.CurrentValue = valStr;
 
                     w.History.Add(new WatchSample { Time = now, Value = valStr });
@@ -247,8 +314,7 @@ namespace UnityMcpPro
                         w.History.RemoveRange(0, w.History.Count - 1000);
 
                     // Track numeric stats
-                    if (double.TryParse(valStr, System.Globalization.NumberStyles.Float,
-                        System.Globalization.CultureInfo.InvariantCulture, out double numVal))
+                    if (IsNumber(val, out double numVal))
                     {
                         if (numVal < w.NumericMin) w.NumericMin = numVal;
                         if (numVal > w.NumericMax) w.NumericMax = numVal;
@@ -258,13 +324,13 @@ namespace UnityMcpPro
                         // Threshold checks
                         if (w.ThresholdMin.HasValue && numVal < w.ThresholdMin.Value)
                         {
-                            string violation = $"[{now:F1}s] {numVal} < min threshold {w.ThresholdMin.Value}";
+                            string violation = FormattableString.Invariant($"[{now:F1}s] {numVal} < min threshold {w.ThresholdMin.Value}");
                             w.Violations.Add(violation);
                             Debug.LogWarning($"[Watch] {w.Label}: {violation}");
                         }
                         if (w.ThresholdMax.HasValue && numVal > w.ThresholdMax.Value)
                         {
-                            string violation = $"[{now:F1}s] {numVal} > max threshold {w.ThresholdMax.Value}";
+                            string violation = FormattableString.Invariant($"[{now:F1}s] {numVal} > max threshold {w.ThresholdMax.Value}");
                             w.Violations.Add(violation);
                             Debug.LogWarning($"[Watch] {w.Label}: {violation}");
                         }
