@@ -154,35 +154,68 @@ namespace UnityMcpPro
             };
         }
 
+        /// <summary>Folders whose content is loaded by name, or only used in the editor.</summary>
+        private static readonly string[] SpecialFolders = { "/Resources/", "/StreamingAssets/", "/Editor/", "/Editor Default Resources/", "/Gizmos/", "/Plugins/" };
+
+        /// <summary>The assets that a settings file names. Those files are text with the GUIDs in them.</summary>
+        private static IEnumerable<string> AssetsNamedIn(string file)
+        {
+            string text;
+            try { text = File.ReadAllText(file); }
+            catch (IOException) { yield break; }
+            foreach (Match m in Regex.Matches(text, @"(?:guid|m_GUID): ?([0-9a-f]{32})"))
+            {
+                string path = AssetDatabase.GUIDToAssetPath(m.Groups[1].Value);
+                if (path.StartsWith("Assets/")) yield return path;
+            }
+        }
+
         private static object FindUnusedAssets(Dictionary<string, object> p)
         {
-            var buildScenes = EditorBuildSettings.scenes;
+            var allPaths = AssetDatabase.GetAllAssetPaths().Where(path => path.StartsWith("Assets/") && !AssetDatabase.IsValidFolder(path)).ToList();
             var usedAssets = new HashSet<string>();
 
-            foreach (var scene in buildScenes)
-            {
-                if (!scene.enabled) continue;
-                var deps = AssetDatabase.GetDependencies(scene.path, true);
-                foreach (var dep in deps)
-                    usedAssets.Add(dep);
-            }
+            var scenes = EditorBuildSettings.scenes.Where(s => s.enabled && File.Exists(s.path)).Select(s => s.path).ToList();
+            bool noBuildScenes = scenes.Count == 0;
+            if (noBuildScenes) scenes = allPaths.Where(path => path.EndsWith(".unity")).ToList();
 
-            var allAssets = AssetDatabase.GetAllAssetPaths()
-                .Where(path => path.StartsWith("Assets/") &&
-                       !AssetDatabase.IsValidFolder(path) &&
-                       !path.EndsWith(".cs") &&
+            // What is used without any scene: Resources, the project settings (render pipeline, player), Addressables.
+            const string addressables = "Assets/AddressableAssetsData/";
+            var roots = new HashSet<string>(scenes);
+            roots.UnionWith(allPaths.Where(path => path.Contains("/Resources/")));
+            foreach (var file in Directory.GetFiles(Path.Combine(ProjectRoot, "ProjectSettings"), "*.asset"))
+                roots.UnionWith(AssetsNamedIn(file).Where(path => !path.EndsWith(".unity")));
+            foreach (var path in allPaths.Where(path => path.StartsWith(addressables) && path.EndsWith(".asset")))
+                foreach (var entry in AssetsNamedIn(Path.Combine(ProjectRoot, path)))
+                {
+                    if (AssetDatabase.IsValidFolder(entry)) roots.UnionWith(allPaths.Where(inside => inside.StartsWith(entry + "/")));
+                    else roots.Add(entry);
+                }
+            usedAssets.UnionWith(AssetDatabase.GetDependencies(roots.ToArray(), true));
+
+            // This plugin, when it was copied into Assets
+            string plugin = allPaths.Where(path => path.EndsWith("/Editor/McpPlugin.cs")).Select(path => path.Substring(0, path.Length - "Editor/McpPlugin.cs".Length)).FirstOrDefault();
+            var allAssets = allPaths
+                .Where(path => !path.EndsWith(".cs") &&
                        !path.EndsWith(".asmdef") &&
-                       !path.EndsWith(".asmref"))
+                       !path.EndsWith(".asmref") &&
+                       !path.EndsWith(".rsp") &&
+                       !path.EndsWith("/link.xml") &&
+                       !path.StartsWith(addressables) &&
+                       (plugin == null || plugin == "Assets/" || !path.StartsWith(plugin)) &&
+                       !SpecialFolders.Any(path.Contains) &&
+                       !(AssetImporter.GetAtPath(path) is PluginImporter))
                 .ToArray();
 
             var unused = new List<object>();
-            int maxResults = 100;
+            int maxResults = 100, total = 0;
 
             foreach (var asset in allAssets)
             {
-                if (unused.Count >= maxResults) break;
                 if (!usedAssets.Contains(asset))
                 {
+                    total++;
+                    if (unused.Count >= maxResults) continue;
                     unused.Add(new Dictionary<string, object>
                     {
                         { "path", asset },
@@ -196,8 +229,12 @@ namespace UnityMcpPro
                 { "totalAssets", allAssets.Length },
                 { "usedAssets", usedAssets.Count },
                 { "unusedAssets", unused },
-                { "unusedCount", unused.Count },
-                { "capped", unused.Count >= maxResults }
+                { "unusedCount", total },
+                { "capped", total > unused.Count },
+                { "note", (noBuildScenes ? "The build settings have no enabled scene, so every scene of the project counts as used. "
+                        : "Counted from the enabled scenes of the build settings: a scene that is not in them is listed, with what only it uses. ") +
+                    "Resources, Addressables and what the project settings use count as used. Editor, StreamingAssets, Gizmos and Plugins folders are not checked. " +
+                    "Assets that scripts load by path or name can't be seen here, so check before deleting." }
             };
         }
 
@@ -547,10 +584,29 @@ namespace UnityMcpPro
         {
             string scenePath = GetStringParam(p, "scene_path");
 
-            var scene = string.IsNullOrEmpty(scenePath)
-                ? SceneManager.GetActiveScene()
-                : SceneManager.GetActiveScene(); // Could load scene, but for simplicity use active
+            var scene = SceneManager.GetActiveScene();
+            bool preview = false;
+            if (!string.IsNullOrEmpty(scenePath))
+            {
+                if (!scenePath.StartsWith("Assets/") && !scenePath.StartsWith("Packages/")) scenePath = "Assets/" + scenePath;
+                if (!scenePath.EndsWith(".unity")) scenePath += ".unity";
+                scene = SceneManager.GetSceneByPath(scenePath);
+                if (!scene.isLoaded)
+                {
+                    if (AssetDatabase.LoadAssetAtPath<SceneAsset>(scenePath) == null)
+                        throw new ArgumentException($"Scene not found: {scenePath}");
+                    ThrowIfPlaying("analyze_scene_complexity with a scene that is not open");
+                    // Read beside the open scenes, which stay as they are.
+                    scene = UnityEditor.SceneManagement.EditorSceneManager.OpenPreviewScene(scenePath);
+                    preview = true;
+                }
+            }
+            try { return AnalyzeScene(scene, preview ? Path.GetFileNameWithoutExtension(scenePath) : scene.name); }
+            finally { if (preview) UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(scene); }
+        }
 
+        private static object AnalyzeScene(Scene scene, string sceneName)
+        {
             var rootObjects = scene.GetRootGameObjects();
             int totalNodes = 0;
             int maxDepth = 0;
@@ -593,7 +649,8 @@ namespace UnityMcpPro
 
             return new Dictionary<string, object>
             {
-                { "sceneName", scene.name },
+                { "sceneName", sceneName },
+                { "scenePath", scene.path },
                 { "totalGameObjects", totalNodes },
                 { "maxHierarchyDepth", maxDepth },
                 { "totalComponents", totalComponents },
