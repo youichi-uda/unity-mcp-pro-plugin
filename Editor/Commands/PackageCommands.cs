@@ -19,6 +19,87 @@ namespace UnityMcpPro
             router.Register("search_packages", SearchPackages);
             router.Register("list_asset_store_cache", ListAssetStoreCache);
             router.Register("import_unitypackage", ImportUnityPackage);
+            AssetDatabase.importPackageFailed += (name, error) => Debug.LogError($"[MCP] The import of {name} failed: {error}");
+        }
+
+        /// <summary>
+        /// Goes through the files of a .unitypackage (a gzipped tar with guid/pathname and guid/asset).
+        /// Calls `each` with the path in the project it goes to, and whether other content is there now.
+        /// </summary>
+        public static void ReadPackage(string packagePath, Func<string, string> pathOfGuid, string projectRoot, Action<string, bool> each)
+        {
+            var names = new Dictionary<string, string>();
+            var hashes = new Dictionary<string, string>();
+            using (var md5 = System.Security.Cryptography.MD5.Create())
+            using (var stream = new System.IO.Compression.GZipStream(File.OpenRead(packagePath), System.IO.Compression.CompressionMode.Decompress))
+            {
+                var header = new byte[512];
+                while (Fill(stream, header, 512) == 512 && header[0] != 0)
+                {
+                    string name = System.Text.Encoding.UTF8.GetString(header, 0, 100).TrimEnd('\0');
+                    long size = Convert.ToInt64(System.Text.Encoding.ASCII.GetString(header, 124, 11).Trim('\0', ' '), 8);
+                    var parts = name.Split(new[] { '/', '.' }, StringSplitOptions.RemoveEmptyEntries);
+                    string guid = parts.Length == 2 ? parts[0] : null;
+                    using (var content = new Part(stream, size))
+                    {
+                        if (guid != null && parts[1] == "pathname")
+                            names[guid] = new StreamReader(content).ReadLine()?.Trim();
+                        else if (guid != null && parts[1] == "asset" && size > 0)
+                            hashes[guid] = BitConverter.ToString(md5.ComputeHash(content));
+                        content.CopyTo(Stream.Null);
+                    }
+                    int padding = (int)((512 - size % 512) % 512);
+                    if (Fill(stream, header, padding) != padding) throw new InvalidDataException("it ends too early");
+                }
+                foreach (var asset in names)
+                {
+                    // Unity goes by the GUID: a file that was moved is overwritten where it is now.
+                    string there = pathOfGuid(asset.Key);
+                    string target = string.IsNullOrEmpty(there) ? asset.Value : there;
+                    string file = Path.Combine(projectRoot, target);
+                    bool differs = false;
+                    if (hashes.TryGetValue(asset.Key, out var hash) && File.Exists(file))
+                        using (var now = File.OpenRead(file)) differs = BitConverter.ToString(md5.ComputeHash(now)) != hash;
+                    each(target, differs);
+                }
+            }
+        }
+
+        private static int Fill(Stream stream, byte[] buffer, int count)
+        {
+            int read = 0;
+            while (read < count)
+            {
+                int n = stream.Read(buffer, read, count - read);
+                if (n == 0) break;
+                read += n;
+            }
+            return read;
+        }
+
+        /// <summary>The next `length` bytes of a stream that can't seek.</summary>
+        private class Part : Stream
+        {
+            private readonly Stream _inner;
+            private long _left;
+            public Part(Stream inner, long length) { _inner = inner; _left = length; }
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                if (_left == 0) return 0;
+                int n = _inner.Read(buffer, offset, (int)Math.Min(count, _left));
+                if (n == 0) throw new InvalidDataException("it ends too early");
+                _left -= n;
+                return n;
+            }
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         }
 
         private static object ListPackages(Dictionary<string, object> p)
@@ -190,18 +271,42 @@ namespace UnityMcpPro
             if (!File.Exists(packagePath))
                 throw new FileNotFoundException($"Package file not found: {packagePath}");
 
+            int files = 0;
+            var overwritten = new List<string>();
+            try
+            {
+                ReadPackage(packagePath, AssetDatabase.GUIDToAssetPath, ProjectRoot, (target, differs) =>
+                {
+                    files++;
+                    if (differs) overwritten.Add(target);
+                });
+            }
+            catch (Exception ex) when (ex is InvalidDataException || ex is FormatException || ex is IOException || ex is ArgumentException)
+            {
+                throw new ArgumentException($"{Path.GetFileName(packagePath)} is not a .unitypackage, or it is damaged ({ex.Message}); nothing was imported");
+            }
+            if (files == 0)
+                throw new ArgumentException($"{Path.GetFileName(packagePath)} has no assets in it (is it a .unitypackage?); nothing was imported");
+
 #if UNITY_6000_6_OR_NEWER
             UnityEditor.AssetPackage.Package.Import(packagePath, false);
 #else
             AssetDatabase.ImportPackage(packagePath, false);
 #endif
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "message", $"Imported package: {Path.GetFileName(packagePath)}" },
-                { "path", packagePath }
+                { "path", packagePath },
+                { "assetCount", files }
             };
+            if (overwritten.Count > 0)
+            {
+                result["overwritten"] = overwritten.Take(100).ToList();
+                result["warning"] = $"{overwritten.Count} files that were in the project with other content were replaced by those of the package, and Undo does not bring them back.";
+            }
+            return result;
         }
 
         private static void WaitForRequest(Request request)
