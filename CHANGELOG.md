@@ -2,7 +2,7 @@
 
 Unity MCP Pro editor plugin. The MCP server is distributed separately (itch.io).
 
-## [1.5.4] - 2026-12-28
+## [1.5.4] - 2026-12-27
 
 A second pass over the same problem as 1.5.3: tools that answered "success" but did nothing, did only part of it, or did something else. **Update the plugin and the server together.** Checked in live editors on Windows, Unity 6000.3.31f1 (URP) and 2022.3.62f3 (Built-in); what was not checked is under Known limits.
 
@@ -53,7 +53,7 @@ A second pass over the same problem as 1.5.3: tools that answered "success" but 
 ### Fixed: materials, lighting and what you see
 - `assign_material` refuses a slot that does not exist, and names the slots that are still empty. Emission and other options of `create_material` and `set_material_property` take effect. `set_shader_property` changes the default of a property that exists instead of adding it again.
 - `bake_lighting` says how the bake went (`status`). Lighting tools mark the scene as changed, and presets can be undone.
-- `create_shader` puts the file in `Assets` when the path lacks it, and says when Unity did not load the shader. In Shader Graph, choosing a built-in texture default such as `Black` takes the old image out.
+- `create_shader`, `create_material`, `create_prefab` and the other tools that make an asset file put it in `Assets` when the path lacks it, and refuse a place outside the project before they write anything. `create_shader` says when Unity did not load the shader. In Shader Graph, choosing a built-in texture default such as `Black` takes the old image out.
 - `align_scene_view`: front and back were swapped. `set_scene_view_camera` and `frame_object` move the camera to the exact place, and `instant` works.
 - Screenshots keep the shape of the Game view, and `compare_screenshots` refuses pictures of different sizes.
 - `add_ui_element` uses Unity's standard pictures, so new buttons and panels look like the ones from the menu, and it can make scrollbars and empty objects. Padding and alignment in `add_ui_layout` and `set_ui_text` work.

@@ -147,8 +147,7 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(path))
                 throw new ArgumentException("path is required");
 
-            if (!path.EndsWith(".asset"))
-                path += ".asset";
+            path = AssetPathOf(path, ".asset");
             RefuseOverwrite(p, path);
             var go = string.IsNullOrEmpty(target) ? null : FindGameObject(target);
 

@@ -34,6 +34,8 @@ namespace UnityMcpPro.Tests
             MaterialCommands.Register(_router);
             AnimationCommands.Register(_router);
             AnimationExtendedCommands.Register(_router);
+            PrefabCommands.Register(_router);
+            SceneCommands.Register(_router);
             // Only there with the Timeline package.
             typeof(CommandRouter).Assembly.GetType("UnityMcpPro.TimelineCommands")?.GetMethod("Register").Invoke(null, new object[] { _router });
             AssetDatabase.CreateFolder("Assets", "McpPlaceTests");
@@ -55,6 +57,37 @@ namespace UnityMcpPro.Tests
         }
 
         private static string Warning(Dictionary<string, object> result) => result.TryGetValue("warning", out var w) ? (string)w : "";
+
+        [TestCase("create_prefab", "save_path", ".prefab", "game_object_path", "/McpPlace")]
+        [TestCase("create_material", "path", ".mat")]
+        [TestCase("create_shader", "path", ".shader")]
+        [TestCase("create_animation_clip", "path", ".anim")]
+        [TestCase("create_animator_controller", "path", ".controller")]
+        [TestCase("create_sprite_atlas", "path", ".spriteatlas", "sources", Folder)]
+        [TestCase("set_avatar_mask", "path", ".mask", "body_parts", "Head")]
+        [TestCase("create_timeline", "path", ".playable")]
+        public void NewFiles_AreInsideAssets_OrNothingIsWritten(string method, string pathName, string extension, string name = null, string value = null)
+        {
+            if (method == "create_timeline" && typeof(CommandRouter).Assembly.GetType("UnityMcpPro.TimelineCommands") == null) Assert.Ignore("Timeline is not installed");
+            object argument = name == "sources" ? new List<object> { value } : name == "body_parts" ? new Dictionary<string, object> { { value, true } } : (object)value;
+            Dictionary<string, object> Make(string path) => name == null ? Run(method, pathName, path) : Run(method, pathName, path, name, argument);
+
+            string root = System.IO.Path.GetDirectoryName(Application.dataPath);
+            string stray = System.IO.Path.Combine(root, "McpPlaceTests"), above = System.IO.Path.Combine(root, "McpPlaceAbove");
+            try
+            {
+                Make("McpPlaceTests/Sub/New");
+                Assert.IsTrue(System.IO.File.Exists(System.IO.Path.Combine(root, Folder + "/Sub/New" + extension)), "not in Assets");
+                Assert.IsFalse(System.IO.Directory.Exists(stray), "wrote next to Assets");
+                Assert.Throws<ArgumentException>(() => Make("../McpPlaceAbove/New"));
+                Assert.IsFalse(System.IO.Directory.Exists(above), "left something next to Assets");
+            }
+            finally
+            {
+                if (System.IO.Directory.Exists(stray)) System.IO.Directory.Delete(stray, true);
+                if (System.IO.Directory.Exists(above)) System.IO.Directory.Delete(above, true);
+            }
+        }
 
         private void Refused(string method, params object[] keysAndValues) => Assert.Throws<ArgumentException>(() => Run(method, keysAndValues));
 

@@ -29,8 +29,7 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(path))
                 throw new ArgumentException("path is required");
 
-            if (!path.EndsWith(".mat"))
-                path += ".mat";
+            path = AssetPathOf(path, ".mat");
             RefuseOverwrite(p, path);
 
             // Default to the active render pipeline's lit shader. "Standard" is the Built-in

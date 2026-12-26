@@ -320,10 +320,7 @@ namespace UnityMcpPro
             string type = GetStringParam(p, "type", "Lit");
             if (string.IsNullOrEmpty(path))
                 throw new ArgumentException("path is required");
-            if (!path.StartsWith("Assets/") && !path.StartsWith("Packages/"))
-                path = "Assets/" + path.TrimStart('/');
-            if (!path.EndsWith(".shadergraph"))
-                path += ".shadergraph";
+            path = AssetPathOf(path, ".shadergraph");
             RefuseOverwrite(p, path);
             var target = CreateTarget(type, out var surface);
             Directory.CreateDirectory(Path.GetDirectoryName(FullPath(path)));

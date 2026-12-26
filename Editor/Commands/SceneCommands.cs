@@ -98,13 +98,7 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(path))
                 throw new System.ArgumentException("Scene path is required");
 
-            // Ensure path starts with Assets/
-            if (!path.StartsWith("Assets/"))
-                path = "Assets/" + path;
-
-            // Ensure .unity extension
-            if (!path.EndsWith(".unity"))
-                path += ".unity";
+            path = AssetPathOf(path, ".unity");
 
             RefuseOverwrite(p, path);
             var autoSaved = SaveOpenScenes(GetBoolParam(p, "discard_unsaved"));
@@ -196,10 +190,7 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(path))
                 throw new System.ArgumentException(
                     "The active scene has never been saved. Pass path (e.g. 'Assets/Scenes/Main.unity').");
-            if (!path.StartsWith("Assets/") && !path.StartsWith("Packages/"))
-                path = "Assets/" + path.TrimStart('/');
-            if (!path.EndsWith(".unity"))
-                path += ".unity";
+            if (path != scene.path) path = AssetPathOf(path, ".unity");
             if (!string.Equals(path, scene.path, System.StringComparison.OrdinalIgnoreCase))
                 RefuseOverwrite(p, path);
             var dir = System.IO.Path.GetDirectoryName(path);

@@ -31,8 +31,7 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(path))
                 throw new ArgumentException("path is required");
 
-            if (!path.EndsWith(".anim"))
-                path += ".anim";
+            path = AssetPathOf(path, ".anim");
             RefuseOverwrite(p, path);
 
             var clip = new AnimationClip();
@@ -186,8 +185,7 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(path))
                 throw new ArgumentException("path is required");
 
-            if (!path.EndsWith(".controller"))
-                path += ".controller";
+            path = AssetPathOf(path, ".controller");
             string wantedDefault = GetStringParam(p, "default_state");
             if (!string.IsNullOrEmpty(wantedDefault) && Array.IndexOf(GetStringListParam(p, "states") ?? new string[0], wantedDefault) < 0)
                 throw new ArgumentException($"default_state '{wantedDefault}' is not in states; nothing was created.");

@@ -119,6 +119,13 @@ namespace UnityMcpPro
         public static string AssetPathOf(string path, string extension)
         {
             path = path.Replace('\\', '/');
+            if (path.Split('/').Contains(".."))
+            {
+                string named = path;
+                path = System.IO.Path.GetFullPath(System.IO.Path.Combine(ProjectRoot, path)).Replace('\\', '/');
+                if (!path.StartsWith(ProjectRoot + "/Assets/", StringComparison.OrdinalIgnoreCase) && !path.StartsWith(ProjectRoot + "/Packages/", StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException($"{named} is outside the Assets folder. Use a path such as Assets/Folder/Name{extension}. Nothing was created.");
+            }
             if (path.StartsWith(ProjectRoot + "/", StringComparison.OrdinalIgnoreCase)) path = path.Substring(ProjectRoot.Length + 1);
             if (path.Contains(":"))
                 throw new ArgumentException($"{path} is outside the project. Use a path such as Assets/Folder/Name{extension}. Nothing was created.");

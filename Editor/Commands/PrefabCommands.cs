@@ -28,8 +28,7 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(savePath))
                 throw new ArgumentException("save_path is required");
 
-            if (!savePath.EndsWith(".prefab"))
-                savePath += ".prefab";
+            savePath = AssetPathOf(savePath, ".prefab");
 
             var go = FindGameObject(goPath);
             RefuseOverwrite(p, savePath, null,

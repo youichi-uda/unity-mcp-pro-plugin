@@ -258,8 +258,7 @@ namespace UnityMcpPro
             if (sources == null || sources.Length == 0)
                 throw new ArgumentException("sources array is required and must not be empty");
 
-            if (!path.EndsWith(".spriteatlas"))
-                path += ".spriteatlas";
+            path = AssetPathOf(path, ".spriteatlas");
             RefuseOverwrite(p, path);
 
             // Create the SpriteAtlas asset

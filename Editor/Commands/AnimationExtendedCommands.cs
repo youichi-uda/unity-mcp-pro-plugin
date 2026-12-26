@@ -310,8 +310,7 @@ namespace UnityMcpPro
             if (bodyParts == null || bodyParts.Count == 0)
                 throw new ArgumentException("body_parts is required");
 
-            if (!path.EndsWith(".mask"))
-                path += ".mask";
+            path = AssetPathOf(path, ".mask");
             RefuseOverwrite(p, path);
 
             var dir = System.IO.Path.GetDirectoryName(path);
