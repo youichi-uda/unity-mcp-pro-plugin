@@ -146,7 +146,19 @@ namespace UnityMcpPro
             var parent = FindGameObject(parentPath);
             GameObject go;
 
-            var resources = new DefaultControls.Resources();
+            // The pictures that Unity's own menu uses. Without them the check mark of a Toggle is a
+            // white square on a white square.
+            Sprite Skin(string file) => AssetDatabase.GetBuiltinExtraResource<Sprite>("UI/Skin/" + file + ".psd");
+            var resources = new DefaultControls.Resources
+            {
+                standard = Skin("UISprite"),
+                background = Skin("Background"),
+                inputField = Skin("InputFieldBackground"),
+                knob = Skin("Knob"),
+                checkmark = Skin("Checkmark"),
+                dropdown = Skin("DropdownArrow"),
+                mask = Skin("UIMask")
+            };
 
             switch (type.ToLower())
             {
@@ -189,10 +201,15 @@ namespace UnityMcpPro
                 case "panel":
                     go = DefaultControls.CreatePanel(resources);
                     break;
-                default:
-                    go = new GameObject(type);
-                    go.AddComponent<RectTransform>();
+                case "scrollbar":
+                    go = DefaultControls.CreateScrollbar(resources);
                     break;
+                case "empty":
+                    go = new GameObject("Empty", typeof(RectTransform));
+                    break;
+                default:
+                    throw new ArgumentException($"Unknown UI element type: {type}. Use Text, Image, Button, Toggle, Slider, Scrollbar, InputField, Dropdown, ScrollView, RawImage, Panel " +
+                        "or Empty (a RectTransform to group others). For TextMeshPro, add an Empty and then the TextMeshProUGUI component with add_component. Nothing was created.");
             }
 
             go.transform.SetParent(parent.transform, false);
@@ -210,13 +227,16 @@ namespace UnityMcpPro
                     rt.anchoredPosition = TypeParser.ParseVector2(posStr);
             }
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "name", go.name },
                 { "type", type },
                 { "path", GetGameObjectPath(go) }
             };
+            if (go.GetComponentInParent<Canvas>(true) == null)
+                result["warning"] = $"{parent.name} is not inside a Canvas, so this element is not drawn. Make one with create_canvas and use it as the parent.";
+            return result;
         }
 
         private static object SetRectTransform(Dictionary<string, object> p)
@@ -260,6 +280,12 @@ namespace UnityMcpPro
             };
         }
 
+        private static TextAnchor ParseAnchor(string key, string value)
+        {
+            if (Enum.TryParse<TextAnchor>(value, true, out var anchor) && Enum.IsDefined(typeof(TextAnchor), anchor)) return anchor;
+            throw new ArgumentException($"Unknown {key}: {value}. Use {string.Join(", ", Enum.GetNames(typeof(TextAnchor)))}. Nothing was changed.");
+        }
+
         private static object SetUIText(Dictionary<string, object> p)
         {
             string goPath = GetStringParam(p, "game_object_path");
@@ -275,6 +301,7 @@ namespace UnityMcpPro
             if (textComp == null)
                 throw new ArgumentException($"No Text component on {go.name}");
 
+            var alignment = string.IsNullOrEmpty(alignStr) ? textComp.alignment : ParseAnchor("alignment", alignStr);
             RecordUndo(textComp, "Set UI Text");
 
             if (text != null) textComp.text = text;
@@ -282,11 +309,7 @@ namespace UnityMcpPro
                 textComp.fontSize = GetIntParam(p, "font_size", 14);
             if (!string.IsNullOrEmpty(colorStr))
                 textComp.color = TypeParser.ParseColor(colorStr);
-            if (!string.IsNullOrEmpty(alignStr))
-            {
-                if (Enum.TryParse<TextAnchor>(alignStr, true, out var anchor))
-                    textComp.alignment = anchor;
-            }
+            textComp.alignment = alignment;
 
             EditorUtility.SetDirty(textComp);
 
@@ -345,69 +368,61 @@ namespace UnityMcpPro
                 throw new ArgumentException("game_object_path is required");
 
             var go = FindGameObject(goPath);
-            HorizontalOrVerticalLayoutGroup layout;
-
+            Type layoutType;
             switch (type.ToLower())
             {
-                case "horizontal":
-                    layout = Undo.AddComponent<HorizontalLayoutGroup>(go);
-                    break;
-                case "grid":
-                    var grid = Undo.AddComponent<GridLayoutGroup>(go);
-                    if (p.ContainsKey("spacing"))
-                    {
-                        var spacing = TypeParser.ParseVector2(GetStringParam(p, "spacing", "0,0"));
-                        grid.spacing = spacing;
-                    }
-                    string childAlignGridStr = GetStringParam(p, "child_alignment");
-                    if (!string.IsNullOrEmpty(childAlignGridStr))
-                    {
-                        if (Enum.TryParse<TextAnchor>(childAlignGridStr, true, out var align))
-                            grid.childAlignment = align;
-                    }
-                    return new Dictionary<string, object>
-                    {
-                        { "success", true },
-                        { "gameObject", go.name },
-                        { "layoutType", "GridLayoutGroup" }
-                    };
-                case "vertical":
-                default:
-                    layout = Undo.AddComponent<VerticalLayoutGroup>(go);
-                    break;
+                case "horizontal": layoutType = typeof(HorizontalLayoutGroup); break;
+                case "vertical": layoutType = typeof(VerticalLayoutGroup); break;
+                case "grid": layoutType = typeof(GridLayoutGroup); break;
+                default: throw new ArgumentException($"Unknown layout type: {type}. Use Vertical, Horizontal or Grid. Nothing was changed.");
             }
 
-            if (p.ContainsKey("spacing"))
-                layout.spacing = GetFloatParam(p, "spacing");
+            // Everything is read before anything is changed.
+            string spacingStr = GetStringParam(p, "spacing");
+            bool pair = layoutType == typeof(GridLayoutGroup) && spacingStr != null && spacingStr.Contains(",");
+            var spacing = pair ? TypeParser.ParseVector2(spacingStr) : Vector2.one * GetFloatParam(p, "spacing");
+            var padding = ParsePadding(GetStringParam(p, "padding"));
+            string alignStr = GetStringParam(p, "child_alignment");
+            var alignment = string.IsNullOrEmpty(alignStr) ? (TextAnchor?)null : ParseAnchor("child_alignment", alignStr);
 
-            string paddingStr = GetStringParam(p, "padding");
-            if (!string.IsNullOrEmpty(paddingStr))
+            // Unity takes one layout group on an object.
+            var layout = go.GetComponent<LayoutGroup>();
+            if (layout != null && layout.GetType() != layoutType)
+                throw new InvalidOperationException($"{go.name} already has a {layout.GetType().Name}, and an object can have only one layout group. Remove it first (execute_editor_script with UnityEngine.Object.DestroyImmediate), or put the new one on a child. Nothing was changed.");
+            bool added = layout == null;
+            if (added) layout = (LayoutGroup)Undo.AddComponent(go, layoutType);
+            else RecordUndo(layout, "Set UI Layout");
+
+            if (spacingStr != null)
             {
-                var parts = paddingStr.Split(',');
-                if (parts.Length >= 4)
-                {
-                    layout.padding = new RectOffset(
-                        int.Parse(parts[0].Trim()),
-                        int.Parse(parts[1].Trim()),
-                        int.Parse(parts[2].Trim()),
-                        int.Parse(parts[3].Trim())
-                    );
-                }
+                if (layout is GridLayoutGroup grid) grid.spacing = spacing;
+                else ((HorizontalOrVerticalLayoutGroup)layout).spacing = spacing.x;
             }
-
-            string childAlignStr = GetStringParam(p, "child_alignment");
-            if (!string.IsNullOrEmpty(childAlignStr))
-            {
-                if (Enum.TryParse<TextAnchor>(childAlignStr, true, out var align))
-                    layout.childAlignment = align;
-            }
+            if (padding != null) layout.padding = padding;
+            if (alignment.HasValue) layout.childAlignment = alignment.Value;
+            EditorUtility.SetDirty(layout);
 
             return new Dictionary<string, object>
             {
                 { "success", true },
                 { "gameObject", go.name },
-                { "layoutType", layout.GetType().Name }
+                { "layoutType", layout.GetType().Name },
+                { "added", added },
+                { "padding", $"{layout.padding.left},{layout.padding.right},{layout.padding.top},{layout.padding.bottom}" }
             };
+        }
+
+        /// <summary>One number for all sides, or left,right,top,bottom. Null when there is none.</summary>
+        private static RectOffset ParsePadding(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return null;
+            var parts = value.Split(',');
+            var sides = new int[parts.Length];
+            for (int i = 0; i < parts.Length; i++)
+                if (!int.TryParse(parts[i].Trim(), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out sides[i])) { sides = new int[0]; break; }
+            if (sides.Length == 1) return new RectOffset(sides[0], sides[0], sides[0], sides[0]);
+            if (sides.Length == 4) return new RectOffset(sides[0], sides[1], sides[2], sides[3]);
+            throw new ArgumentException($"padding must be one whole number for all sides or four as 'left,right,top,bottom', not '{value}'. Nothing was changed.");
         }
     }
 }
