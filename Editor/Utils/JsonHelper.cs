@@ -295,23 +295,29 @@ namespace UnityMcpPro
                 return;
             }
 
-            if (value is string s)
-            {
-                sb.Append('"');
-                AppendEscapedString(sb, s);
-                sb.Append('"');
-                return;
-            }
-
             if (value is bool b)
             {
                 sb.Append(b ? "true" : "false");
                 return;
             }
 
-            if (value is int || value is long || value is short || value is byte)
+            if (value is int || value is long || value is short || value is byte ||
+                value is uint || value is ulong || value is ushort || value is sbyte || value is decimal)
             {
-                sb.Append(value);
+                sb.Append(Convert.ToString(value, CultureInfo.InvariantCulture));
+                return;
+            }
+
+            // JSON has no NaN or Infinity; written bare, the whole answer could not be read.
+            if ((value is float number && (float.IsNaN(number) || float.IsInfinity(number))) ||
+                (value is double big && (double.IsNaN(big) || double.IsInfinity(big))))
+                value = Convert.ToString(value, CultureInfo.InvariantCulture);
+
+            if (value is string s)
+            {
+                sb.Append('"');
+                AppendEscapedString(sb, s);
+                sb.Append('"');
                 return;
             }
 
