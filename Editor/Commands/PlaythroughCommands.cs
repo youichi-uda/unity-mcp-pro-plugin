@@ -298,8 +298,7 @@ namespace UnityMcpPro
             string scriptPath = GetStringParam(p, "script_path");
             if (string.IsNullOrEmpty(scriptPath))
                 scriptPath = $"Assets/Tests/Scenarios/{name}Scenario.cs";
-            if (!scriptPath.StartsWith("Assets/")) scriptPath = "Assets/" + scriptPath;
-            if (!scriptPath.EndsWith(".cs")) scriptPath += ".cs";
+            scriptPath = AssetPathOf(scriptPath, ".cs");
 
             string className = ClassNameOf(scriptPath);
             string code = GenerateScenario(className, name, steps, ScenarioKey, out bool usesInput);

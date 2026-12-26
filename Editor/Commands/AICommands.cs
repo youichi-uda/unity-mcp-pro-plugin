@@ -83,10 +83,7 @@ namespace UnityMcpPro
             if (states == null || states.Length == 0)
                 throw new ArgumentException("At least one state is required in the 'states' array");
 
-            if (!scriptPath.StartsWith("Assets/"))
-                scriptPath = "Assets/" + scriptPath;
-            if (!scriptPath.EndsWith(".cs"))
-                scriptPath += ".cs";
+            scriptPath = AssetPathOf(scriptPath, ".cs");
 
             if (string.IsNullOrEmpty(initialState))
                 initialState = states[0];
@@ -517,10 +514,7 @@ namespace UnityMcpPro
             var go = FindGameObject(targetPath);
             var patrolGo = string.IsNullOrEmpty(patrolPath) ? null : FindGameObject(patrolPath);
 
-            if (!scriptPath.StartsWith("Assets/"))
-                scriptPath = "Assets/" + scriptPath;
-            if (!scriptPath.EndsWith(".cs"))
-                scriptPath += ".cs";
+            scriptPath = AssetPathOf(scriptPath, ".cs");
 
             var names = TypeNamesFor(scriptPath, "AIAgent");
             string content = RenameTypes(GenerateAIAgentScript(detectionRange, fieldOfView, agentSpeed), names);

@@ -73,7 +73,7 @@ namespace UnityMcpPro
 
             RefuseTakenTypeNames(new[] { name }, scriptPath);
             WriteScriptFile(p, scriptPath, sb.ToString());
-            _writtenComponents[name] = (Path.Combine(ProjectRoot, scriptPath.StartsWith("Assets/") ? scriptPath : "Assets/" + scriptPath), sb.ToString());
+            _writtenComponents[name] = (Path.Combine(ProjectRoot, AssetPathOf(scriptPath, ".cs")), sb.ToString());
 
             return new Dictionary<string, object>
             {
@@ -488,8 +488,7 @@ namespace UnityMcpPro
 
         private static void WriteScriptFile(Dictionary<string, object> p, string scriptPath, string content, bool typesAreKnown = true)
         {
-            if (!scriptPath.StartsWith("Assets/"))
-                scriptPath = "Assets/" + scriptPath;
+            scriptPath = AssetPathOf(scriptPath, ".cs");
 
             RefuseOverwrite(p, scriptPath, content);
             RefuseUncompilableAt(scriptPath, typesAreKnown, content);

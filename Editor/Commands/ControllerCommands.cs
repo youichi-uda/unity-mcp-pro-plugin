@@ -20,11 +20,7 @@ namespace UnityMcpPro
 
         private static void WriteScriptFile(string scriptPath, string content)
         {
-            if (!scriptPath.StartsWith("Assets/"))
-                scriptPath = "Assets/" + scriptPath;
-
-            if (!scriptPath.EndsWith(".cs"))
-                scriptPath += ".cs";
+            scriptPath = AssetPathOf(scriptPath, ".cs");
 
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
             string dir = Path.GetDirectoryName(fullPath);
@@ -38,10 +34,7 @@ namespace UnityMcpPro
         private static string GetScriptPath(Dictionary<string, object> p, string defaultPath)
         {
             string path = GetStringParam(p, "script_path", defaultPath);
-            if (!path.StartsWith("Assets/"))
-                path = "Assets/" + path;
-            if (!path.EndsWith(".cs"))
-                path += ".cs";
+            path = AssetPathOf(path, ".cs");
             return path;
         }
 

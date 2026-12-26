@@ -124,6 +124,8 @@ namespace UnityMcpPro
                 throw new ArgumentException($"{path} is outside the project. Use a path such as Assets/Folder/Name{extension}. Nothing was created.");
             if (path.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase)) path = "Assets/" + path.Substring("Assets/".Length);
             else if (!path.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase)) path = "Assets/" + path.TrimStart('/');
+            else if (!System.IO.File.Exists(System.IO.Path.Combine(ProjectRoot, string.Join("/", path.Split('/').Take(2)), "package.json")))
+                throw new ArgumentException($"{path} is not in a package whose files are in the Packages folder of this project. Use a path in Assets. Nothing was created.");
             return path.EndsWith(extension) ? path : path + extension;
         }
 

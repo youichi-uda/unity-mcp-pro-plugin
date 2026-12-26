@@ -37,10 +37,7 @@ namespace UnityMcpPro
 
             var go = FindGameObject(targetPath);
 
-            if (!scriptPath.StartsWith("Assets/"))
-                scriptPath = "Assets/" + scriptPath;
-            if (!scriptPath.EndsWith(".cs"))
-                scriptPath += ".cs";
+            scriptPath = AssetPathOf(scriptPath, ".cs");
 
             var names = TypeNamesFor(scriptPath, "HealthSystem");
             string content = RenameTypes(GenerateHealthSystemScript(maxHealth, hasShield, regeneration, regenRate), names);
@@ -325,10 +322,7 @@ namespace UnityMcpPro
             bool stackable = GetBoolParam(p, "stackable", true);
             string scriptPath = GetStringParam(p, "script_path", "Assets/Scripts/Systems/InventorySystem.cs");
 
-            if (!scriptPath.StartsWith("Assets/"))
-                scriptPath = "Assets/" + scriptPath;
-            if (!scriptPath.EndsWith(".cs"))
-                scriptPath += ".cs";
+            scriptPath = AssetPathOf(scriptPath, ".cs");
 
             // Generate the combined script
             var names = TypeNamesFor(scriptPath, "InventorySystem", "InventorySlot", "ItemData");
@@ -716,10 +710,7 @@ namespace UnityMcpPro
             if (!string.IsNullOrEmpty(prefabPath) && AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath) == null)
                 throw new ArgumentException($"No prefab at '{prefabPath}'; nothing was written");
 
-            if (!scriptPath.StartsWith("Assets/"))
-                scriptPath = "Assets/" + scriptPath;
-            if (!scriptPath.EndsWith(".cs"))
-                scriptPath += ".cs";
+            scriptPath = AssetPathOf(scriptPath, ".cs");
 
             var names = TypeNamesFor(scriptPath, "SpawnSystem", "ObjectPool");
             string content = RenameTypes(GenerateSpawnSystemScript(poolSize, spawnRate, spawnArea), names);
@@ -1083,10 +1074,7 @@ namespace UnityMcpPro
 
             string scriptPath = GetStringParam(p, "script_path", "Assets/Scripts/Systems/DialogueSystem.cs");
 
-            if (!scriptPath.StartsWith("Assets/"))
-                scriptPath = "Assets/" + scriptPath;
-            if (!scriptPath.EndsWith(".cs"))
-                scriptPath += ".cs";
+            scriptPath = AssetPathOf(scriptPath, ".cs");
 
             var names = TypeNamesFor(scriptPath, "DialogueSystem", "DialogueNode", "DialogueChoice");
             string nodeScriptPath = Path.Combine(Path.GetDirectoryName(scriptPath), names["DialogueNode"] + ".cs").Replace('\\', '/');
@@ -1419,10 +1407,7 @@ namespace UnityMcpPro
 
             var go = FindGameObject(targetPath);
 
-            if (!scriptPath.StartsWith("Assets/"))
-                scriptPath = "Assets/" + scriptPath;
-            if (!scriptPath.EndsWith(".cs"))
-                scriptPath += ".cs";
+            scriptPath = AssetPathOf(scriptPath, ".cs");
 
             if (useNewInputSystem) RequireInputReference(scriptPath);
             var names = TypeNamesFor(scriptPath, "InteractionSystem", "IInteractable");

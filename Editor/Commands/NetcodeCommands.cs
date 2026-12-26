@@ -353,8 +353,7 @@ namespace UnityMcpPro
             sb.AppendLine("}");
 
             // Write file
-            if (!scriptPath.StartsWith("Assets/"))
-                scriptPath = "Assets/" + scriptPath;
+            scriptPath = AssetPathOf(scriptPath, ".cs");
 
             RefuseTakenTypeNames(new[] { name }, scriptPath);
             RefuseOverwrite(p, scriptPath, sb.ToString());

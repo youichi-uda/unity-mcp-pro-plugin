@@ -128,11 +128,7 @@ namespace UnityMcpPro
             if (string.IsNullOrEmpty(path))
                 throw new ArgumentException("Script path is required");
 
-            if (!path.StartsWith("Assets/"))
-                path = "Assets/" + path;
-
-            if (!path.EndsWith(".cs"))
-                path += ".cs";
+            path = AssetPathOf(path, ".cs");
 
             string fullPath = Path.Combine(ProjectRoot, path);
 
