@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text;
 using UnityEditor;
 using UnityEditor.Compilation;
 using UnityEngine;
@@ -72,14 +74,47 @@ namespace UnityMcpPro
             if (!File.Exists(fullPath))
                 throw new ArgumentException($"Script file not found: {path}");
 
-            string content = File.ReadAllText(fullPath);
+            string content = ReadText(fullPath, out var encoding);
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "path", path },
                 { "content", content },
                 { "lines", content.Split('\n').Length }
             };
+            if (!IsUnicode(encoding))
+                result["warning"] = $"This file is not UTF-8. It was read as {encoding.WebName}, so letters outside English may look wrong. edit_script keeps them as they are.";
+            return result;
+        }
+
+        private static bool IsUnicode(Encoding encoding) => encoding is UTF8Encoding || encoding is UnicodeEncoding;
+
+        /// <summary>
+        /// Reads a script that may be older than UTF-8. Writing the text back with the same
+        /// encoding gives the same bytes, so an edit leaves the rest of the file alone.
+        /// </summary>
+        public static string ReadText(string fullPath, out Encoding encoding)
+        {
+            byte[] bytes = File.ReadAllBytes(fullPath);
+            var system = System.Globalization.CultureInfo.InstalledUICulture.TextInfo.ANSICodePage;
+            foreach (var open in new Func<Encoding>[]
+                {
+                    () => new UTF8Encoding(true, true), () => new UnicodeEncoding(false, true, true), () => new UnicodeEncoding(true, true, true),
+                    () => new UTF8Encoding(false, true), () => Encoding.GetEncoding(system), () => Encoding.GetEncoding(28591)
+                })
+            {
+                try
+                {
+                    encoding = open();
+                    byte[] mark = encoding.GetPreamble();
+                    // Without its mark a UTF-16 file is not recognized; a code page has none.
+                    if (mark.Length > 0 ? !bytes.Take(mark.Length).SequenceEqual(mark) : encoding is UnicodeEncoding) continue;
+                    string text = encoding.GetString(bytes, mark.Length, bytes.Length - mark.Length);
+                    if (mark.Concat(encoding.GetBytes(text)).SequenceEqual(bytes)) return text;
+                }
+                catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException) { }
+            }
+            throw new InvalidOperationException($"{fullPath} is not a text file");
         }
 
         private static object CreateScript(Dictionary<string, object> p)
@@ -139,7 +174,8 @@ namespace UnityMcpPro
             if (!string.IsNullOrEmpty(fullContent))
             {
                 // Full replacement
-                File.WriteAllText(fullPath, fullContent);
+                bool marked = File.ReadAllBytes(fullPath).Take(3).SequenceEqual(new byte[] { 0xEF, 0xBB, 0xBF });
+                File.WriteAllText(fullPath, fullContent, new UTF8Encoding(marked));
                 AssetDatabase.Refresh();
                 return Success($"Script replaced: {path}");
             }
@@ -147,35 +183,42 @@ namespace UnityMcpPro
             // Search and replace
             if (p.TryGetValue("replacements", out var replacementsObj) && replacementsObj is List<object> replacements)
             {
-                string content = File.ReadAllText(fullPath);
-                int totalReplacements = 0;
+                string content = ReadText(fullPath, out var encoding);
+                int totalReplacements = 0, places = 0;
+                var several = new List<string>();
 
-                foreach (var r in replacements)
+                for (int i = 0; i < replacements.Count; i++)
                 {
-                    if (r is Dictionary<string, object> rep)
-                    {
-                        string search = rep.ContainsKey("search") ? rep["search"].ToString() : null;
-                        string replace = rep.ContainsKey("replace") ? rep["replace"].ToString() : "";
+                    if (!(replacements[i] is Dictionary<string, object> rep)) continue;
+                    string search = GetStringParam(rep, "search");
+                    if (string.IsNullOrEmpty(search)) continue;
 
-                        if (string.IsNullOrEmpty(search)) continue;
-
-                        if (content.Contains(search))
-                        {
-                            content = content.Replace(search, replace);
-                            totalReplacements++;
-                        }
-                    }
+                    var pieces = content.Split(new[] { search }, StringSplitOptions.None);
+                    if (pieces.Length == 1) continue;
+                    content = string.Join(GetStringParam(rep, "replace", ""), pieces);
+                    totalReplacements++;
+                    places += pieces.Length - 1;
+                    if (pieces.Length > 2) several.Add($"search text {i + 1} in {pieces.Length - 1} places");
                 }
 
-                File.WriteAllText(fullPath, content);
+                if (totalReplacements == 0)
+                    throw new ArgumentException($"None of the search texts are in {path}; nothing was changed. Read the script again: the text has to match exactly, spaces and line ends too.");
+                if (encoding.GetString(encoding.GetBytes(content)) != content)
+                    throw new ArgumentException($"{path} is saved as {encoding.WebName}, which can't hold all the letters of the new text; nothing was changed. Save the file as UTF-8 first (edit_script with content does that).");
+
+                File.WriteAllText(fullPath, content, encoding);
                 AssetDatabase.Refresh();
 
-                return new Dictionary<string, object>
+                var result = new Dictionary<string, object>
                 {
                     { "success", true },
                     { "path", path },
-                    { "replacements_made", totalReplacements }
+                    { "replacements_made", totalReplacements },
+                    { "places_changed", places }
                 };
+                if (several.Count > 0)
+                    result["warning"] = $"Every match was replaced: {string.Join(", ", several)}. To change only one, search for a longer text.";
+                return result;
             }
 
             throw new ArgumentException("Provide either 'content' (full replacement) or 'replacements' (search/replace)");
