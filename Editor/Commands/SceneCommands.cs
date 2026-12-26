@@ -29,7 +29,7 @@ namespace UnityMcpPro
                 hierarchy.Add(BuildHierarchyNode(root, maxDepth, 0));
             }
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "scene_name", scene.name },
                 { "scene_path", scene.path },
@@ -37,6 +37,24 @@ namespace UnityMcpPro
                 { "root_count", scene.rootCount },
                 { "hierarchy", hierarchy }
             };
+            var others = OtherScenes(s => s.isLoaded);
+            if (others.Count > 0)
+            {
+                result["other_loaded_scenes"] = others;
+                result["note"] = "hierarchy lists the active scene only; set_active_scene changes which one that is";
+            }
+            return result;
+        }
+
+        private static List<string> OtherScenes(System.Func<Scene, bool> which)
+        {
+            var names = new List<string>();
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var s = SceneManager.GetSceneAt(i);
+                if (s != SceneManager.GetActiveScene() && which(s)) names.Add(string.IsNullOrEmpty(s.path) ? "(untitled)" : s.path);
+            }
+            return names;
         }
 
         private static Dictionary<string, object> BuildHierarchyNode(GameObject go, int maxDepth, int currentDepth)
@@ -67,6 +85,8 @@ namespace UnityMcpPro
                 if (children.Count > 0)
                     node["children"] = children;
             }
+            else if (go.transform.childCount > 0)
+                node["child_count"] = go.transform.childCount; // max_depth leaves them out
 
             return node;
         }
@@ -105,7 +125,7 @@ namespace UnityMcpPro
             return SceneOpened($"Scene created at {path}", autoSaved);
         }
 
-        private static object SceneOpened(string message, List<string> autoSaved)
+        private static Dictionary<string, object> SceneOpened(string message, List<string> autoSaved)
         {
             var result = new Dictionary<string, object> { { "success", true }, { "message", message } };
             if (autoSaved.Count > 0) result["auto_saved"] = autoSaved;
@@ -188,7 +208,11 @@ namespace UnityMcpPro
 
             if (!EditorSceneManager.SaveScene(scene, path))
                 throw new System.InvalidOperationException($"Unity could not save the scene to {path}");
-            return Success($"Scene saved to {path}");
+            var unsaved = OtherScenes(s => s.isDirty);
+            var result = SceneOpened($"Scene saved to {path}", new List<string>());
+            if (unsaved.Count > 0)
+                result["warning"] = $"Only the active scene was saved. These open scenes still have unsaved changes: {string.Join(", ", unsaved)}. Use set_active_scene, then save_scene.";
+            return result;
         }
 
         private static object PlayScene(Dictionary<string, object> p)
@@ -196,10 +220,7 @@ namespace UnityMcpPro
             if (EditorApplication.isPlaying)
                 return Success("Already in Play Mode");
 
-            // Auto-save dirty scene before entering Play Mode to avoid save dialog
-            var currentScene = SceneManager.GetActiveScene();
-            if (currentScene.isDirty && !string.IsNullOrEmpty(currentScene.path))
-                EditorSceneManager.SaveScene(currentScene);
+
 
             // Unity silently drops a Play request made while scripts compile or assets
             // import, so the old "Entering Play Mode" reply was a lie in that case.
@@ -208,8 +229,29 @@ namespace UnityMcpPro
                     "Scripts are compiling / assets are importing; Play Mode can't start yet. " +
                     "Wait until get_play_state reports isCompiling=false, then call play_scene again.");
 
+            if (EditorUtility.scriptCompilationFailed)
+                throw new System.InvalidOperationException(
+                    "The scripts have compile errors, and Unity does not enter Play Mode until they are fixed. get_compilation_errors lists them.");
+
+            var saved = SaveBeforePlay();
             EditorApplication.isPlaying = true;
-            return Success("Entering Play Mode");
+            return SceneOpened("Entering Play Mode", saved);
+        }
+
+        /// <summary>Saves the changed scenes that have a file, so that no save dialog comes up. Returns their paths.</summary>
+        internal static List<string> SaveBeforePlay()
+        {
+            var saved = new List<string>();
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var s = SceneManager.GetSceneAt(i);
+                if (!s.isDirty || string.IsNullOrEmpty(s.path)) continue;
+                if (!EditorSceneManager.SaveScene(s))
+                    throw new System.InvalidOperationException(
+                        $"Unity could not save the changes in {s.path} (is the file read-only?), so nothing was started.");
+                saved.Add(s.path);
+            }
+            return saved;
         }
 
         private static object StopScene(Dictionary<string, object> p)
