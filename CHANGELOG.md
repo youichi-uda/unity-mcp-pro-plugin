@@ -24,9 +24,9 @@ A second pass over the same problem as 1.5.3: tools that answered "success" but 
 - `create_waypoint_system` accepts all color names of your Unity version.
 
 ### Fixed: the scene
-- `add_gameobject` made an empty object for a type it did not know. It now makes `Point Light`, `Spot Light`, `Directional Light` and objects with a component such as `Camera`, and refuses the rest.
-- `duplicate_gameobject` keeps the link to the prefab. `move_gameobject` refuses what a prefab does not allow, and `sibling_index` can be undone.
-- `find_gameobjects` finds inactive objects by tag, and says when there are more results than it lists.
+- `add_gameobject` made an empty object for a type it did not know. It now makes `Point Light`, `Spot Light`, `Directional Light` and objects with a component such as `Camera`, and refuses the rest. In Play Mode the parent and the position are set before the component's `Awake` runs.
+- `duplicate_gameobject` keeps the link to the prefab. `move_gameobject` refuses what a prefab does not allow, and `sibling_index` can be undone (at the top of the scene not on Unity 2021.3 and early 2022.3 releases; the answer says so).
+- `find_gameobjects` finds inactive objects by tag, and says when there are more results than it lists. In Play Mode it also finds `DontDestroyOnLoad` objects.
 - `batch_set_static` cleared all flags when one was misspelled.
 - Rotations with four numbers are read as a quaternion, or refused where only Euler angles fit. Colors such as `255,0,0` are refused with a hint instead of glowing white.
 - `play_scene` and the test tools say when they saved your scene first.
@@ -36,14 +36,14 @@ A second pass over the same problem as 1.5.3: tools that answered "success" but 
 - `get_console_logs` finds errors that have many log lines after them. A refused MCP command no longer counts as an error of your project.
 - `click_button_by_text` and `find_ui_elements` find TextMesh Pro labels, and say when a button is not interactable or the game is not playing.
 - `execute_editor_script` returns what is in a list or dictionary instead of the name of its type, and compiler messages are in English on every system (on a Japanese Windows they were unreadable).
-- `call_method` starts coroutines, and marks the scene as changed when it runs in the editor.
+- `call_method` starts coroutines, refuses them before the call when they can't run, and marks the scene as changed when it runs in the editor.
 - Watches and test results survive the script reload when Play Mode starts. A single axis such as `position.y` can be watched.
 
 ### Fixed: project, build and packages
 - `set_build_scenes` refuses scenes that do not exist and lists each one once. Build targets are names; a number, or two names in one text, is refused.
 - `import_unitypackage` refuses damaged packages and names the files and import settings it replaces. Its answer says that the import has started, because Unity finishes it later.
 - `search_in_files` accepts extensions with or without a dot, and says which files it could not read.
-- Texture, draw call, mesh and unused asset checks found too little or named the wrong things. Profiler tools report batches, and deep profiling is switched off again after a recording.
+- Texture, draw call, mesh and unused asset checks found too little or named the wrong things. Addressables count as used wherever their settings are. Profiler tools report batches, and deep profiling is switched off again after a recording.
 - Addressables: new groups are included in the build, and `analyze_addressables` finds what is packed into several bundles. Localization: `create_string_table` makes one table for each locale.
 - `get_network_info` no longer takes your own `NetworkManager` class for Netcode. `add_xr_interactable` warns when a socket has only solid colliders.
 - Visual Scripting: `node_id` can be used in `connect_script_nodes`.
