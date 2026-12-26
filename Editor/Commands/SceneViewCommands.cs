@@ -68,7 +68,8 @@ namespace UnityMcpPro
 
             var changes = new List<string>();
 
-            if (!string.IsNullOrEmpty(pivotStr))
+            bool pivotUsed = !string.IsNullOrEmpty(pivotStr) && string.IsNullOrEmpty(posStr);
+            if (pivotUsed)
             {
                 sv.pivot = pivot;
                 changes.Add("pivot");
@@ -80,13 +81,7 @@ namespace UnityMcpPro
                 changes.Add("rotation");
             }
 
-            if (!string.IsNullOrEmpty(posStr))
-            {
-                // Setting position: derive pivot from position and current rotation/size
-                sv.pivot = pos + sv.rotation * Vector3.forward * sv.cameraDistance;
-                changes.Add("position");
-            }
-
+            // The distance to the pivot depends on both, so they come before the position.
             if (size > 0)
             {
                 sv.size = size;
@@ -97,6 +92,13 @@ namespace UnityMcpPro
             {
                 sv.orthographic = orthographic;
                 changes.Add("orthographic");
+            }
+
+            if (!string.IsNullOrEmpty(posStr))
+            {
+                // Setting position: derive pivot from position and current rotation/size
+                sv.pivot = pos + sv.rotation * Vector3.forward * sv.cameraDistance;
+                changes.Add("position");
             }
 
             if (!string.IsNullOrEmpty(drawMode))
@@ -110,12 +112,18 @@ namespace UnityMcpPro
 
             sv.Repaint();
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "changes", changes },
                 { "message", $"Scene View camera updated: {string.Join(", ", changes)}" }
             };
+            if (!pivotUsed && !string.IsNullOrEmpty(pivotStr))
+            {
+                result["ignored"] = new List<object> { "pivot" };
+                result["warning"] = "pivot was not used, because position was given too: the pivot follows from the position, the rotation and the size. Pass only one of the two.";
+            }
+            return result;
         }
 
         private static DrawCameraMode? ParseDrawMode(string mode)
@@ -178,7 +186,7 @@ namespace UnityMcpPro
 
             if (instant)
             {
-                sv.Frame(bounds, false);
+                sv.Frame(bounds, true);
             }
             else
             {
@@ -229,11 +237,12 @@ namespace UnityMcpPro
                 case "bottom":
                     rotation = Quaternion.Euler(-90, 0, 0);
                     break;
+                // As in Unity's own gizmo: the front view shows the side that faces +Z, a character's face.
                 case "front":
-                    rotation = Quaternion.Euler(0, 0, 0);
+                    rotation = Quaternion.Euler(0, 180, 0);
                     break;
                 case "back":
-                    rotation = Quaternion.Euler(0, 180, 0);
+                    rotation = Quaternion.Euler(0, 0, 0);
                     break;
                 case "left":
                     rotation = Quaternion.Euler(0, 90, 0);
