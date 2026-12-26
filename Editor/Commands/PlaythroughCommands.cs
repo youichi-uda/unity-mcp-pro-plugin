@@ -307,7 +307,7 @@ namespace UnityMcpPro
 
             RefuseTakenTypeNames(new[] { className }, scriptPath);
             RefuseOverwrite(p, scriptPath, code);
-            RefuseUncompilable(code);
+            RefuseUncompilableAt(scriptPath, code);
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
             Directory.CreateDirectory(Path.GetDirectoryName(fullPath));
             File.WriteAllText(fullPath, code);

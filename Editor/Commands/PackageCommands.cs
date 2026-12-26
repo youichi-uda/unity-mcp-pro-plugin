@@ -24,28 +24,35 @@ namespace UnityMcpPro
 
         /// <summary>
         /// Goes through the files of a .unitypackage (a gzipped tar with guid/pathname and guid/asset).
-        /// Calls `each` with the path in the project it goes to, and whether other content is there now.
+        /// Calls `each` with the path in the project it goes to, and whether other content and
+        /// other import settings (its .meta file) are there now.
         /// </summary>
-        public static void ReadPackage(string packagePath, Func<string, string> pathOfGuid, string projectRoot, Action<string, bool> each)
+        public static void ReadPackage(string packagePath, Func<string, string> pathOfGuid, string projectRoot, Action<string, bool, bool> each)
         {
+            var settings = new Dictionary<string, string>();
             var names = new Dictionary<string, string>();
             var hashes = new Dictionary<string, string>();
             using (var md5 = System.Security.Cryptography.MD5.Create())
             using (var stream = new System.IO.Compression.GZipStream(File.OpenRead(packagePath), System.IO.Compression.CompressionMode.Decompress))
             {
                 var header = new byte[512];
-                while (Fill(stream, header, 512) == 512 && header[0] != 0)
+                while (true)
                 {
+                    int filled = Fill(stream, header, 512);
+                    if (filled > 0 && filled < 512) throw new InvalidDataException("it ends too early");
+                    if (filled == 0 || header[0] == 0) break;
                     string name = System.Text.Encoding.UTF8.GetString(header, 0, 100).TrimEnd('\0');
                     long size = Convert.ToInt64(System.Text.Encoding.ASCII.GetString(header, 124, 11).Trim('\0', ' '), 8);
-                    var parts = name.Split(new[] { '/', '.' }, StringSplitOptions.RemoveEmptyEntries);
+                    var parts = (name.StartsWith("./") ? name.Substring(2) : name).Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
                     string guid = parts.Length == 2 ? parts[0] : null;
                     using (var content = new Part(stream, size))
                     {
                         if (guid != null && parts[1] == "pathname")
                             names[guid] = new StreamReader(content).ReadLine()?.Trim();
-                        else if (guid != null && parts[1] == "asset" && size > 0)
+                        else if (guid != null && parts[1] == "asset")
                             hashes[guid] = BitConverter.ToString(md5.ComputeHash(content));
+                        else if (guid != null && parts[1] == "asset.meta")
+                            settings[guid] = SettingsOf(new StreamReader(content).ReadToEnd());
                         content.CopyTo(Stream.Null);
                     }
                     int padding = (int)((512 - size % 512) % 512);
@@ -60,10 +67,16 @@ namespace UnityMcpPro
                     bool differs = false;
                     if (hashes.TryGetValue(asset.Key, out var hash) && File.Exists(file))
                         using (var now = File.OpenRead(file)) differs = BitConverter.ToString(md5.ComputeHash(now)) != hash;
-                    each(target, differs);
+                    bool set = settings.TryGetValue(asset.Key, out var meta) && File.Exists(file) && File.Exists(file + ".meta") &&
+                        SettingsOf(File.ReadAllText(file + ".meta")) != meta;
+                    each(target, differs, set);
                 }
             }
         }
+
+        /// <summary>What a .meta file says about the import, without the line ends and the GUID.</summary>
+        private static string SettingsOf(string meta)
+            => string.Join("\n", meta.Split('\n').Select(line => line.TrimEnd()).Where(line => line.Length > 0 && !line.StartsWith("guid:")));
 
         private static int Fill(Stream stream, byte[] buffer, int count)
         {
@@ -273,11 +286,13 @@ namespace UnityMcpPro
 
             int files = 0;
             var overwritten = new List<string>();
+            var otherSettings = new List<string>();
             try
             {
-                ReadPackage(packagePath, AssetDatabase.GUIDToAssetPath, ProjectRoot, (target, differs) =>
+                ReadPackage(packagePath, AssetDatabase.GUIDToAssetPath, ProjectRoot, (target, differs, set) =>
                 {
                     files++;
+                    if (set) otherSettings.Add(target);
                     if (differs) overwritten.Add(target);
                 });
             }
@@ -297,15 +312,24 @@ namespace UnityMcpPro
             var result = new Dictionary<string, object>
             {
                 { "success", true },
-                { "message", $"Imported package: {Path.GetFileName(packagePath)}" },
+                // Unity does the import after this command has returned.
+                { "status", "started" },
+                { "message", $"The import of {Path.GetFileName(packagePath)} has started and goes on after this answer. If it fails, get_console_logs has an error with [MCP] in front." },
                 { "path", packagePath },
                 { "assetCount", files }
             };
+            var warnings = new List<string>();
             if (overwritten.Count > 0)
             {
                 result["overwritten"] = overwritten.Take(100).ToList();
-                result["warning"] = $"{overwritten.Count} files that were in the project with other content were replaced by those of the package, and Undo does not bring them back.";
+                warnings.Add($"{overwritten.Count} files that are in the project with other content are replaced by those of the package, and Undo does not bring them back.");
             }
+            if (otherSettings.Count > 0)
+            {
+                result["settings_replaced"] = otherSettings.Take(100).ToList();
+                warnings.Add($"The import settings of {otherSettings.Count} files differ from those in the package and are replaced too.");
+            }
+            if (warnings.Count > 0) result["warning"] = string.Join(" ", warnings);
             return result;
         }
 

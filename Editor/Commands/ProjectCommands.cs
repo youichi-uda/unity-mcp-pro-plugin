@@ -248,7 +248,8 @@ namespace UnityMcpPro
                 { "results", results }
             };
             if (unread.Count > 0) answer["unreadFiles"] = unread;
-            if (searched == 0) answer["warning"] = $"No file with the extension {string.Join(", ", extensionsList)} is in {(string.IsNullOrEmpty(relativePath) ? "Assets" : relativePath)}, so nothing was searched.";
+            if (searched == 0 && unread.Count > 0) answer["warning"] = $"None of the {unread.Count} files with the extension {string.Join(", ", extensionsList)} could be read, so nothing was searched.";
+            else if (searched == 0) answer["warning"] = $"No file with the extension {string.Join(", ", extensionsList)} is in {(string.IsNullOrEmpty(relativePath) ? "Assets" : relativePath)}, so nothing was searched.";
             return answer;
         }
 

@@ -39,7 +39,7 @@ namespace UnityMcpPro
                 return $"The project already has a {className} class in another file. It was kept and {scriptPath} was not written, " +
                        $"so it does not use the {values} of this call. Set them on the component.";
 
-            RefuseUncompilable(content);
+            RefuseUncompilableAt(scriptPath, content);
             Directory.CreateDirectory(Path.GetDirectoryName(fullPath));
             File.WriteAllText(fullPath, content);
             AssetDatabase.Refresh();
@@ -105,7 +105,7 @@ namespace UnityMcpPro
             string content = RenameTypes(GenerateStateMachineScript(states, initialState), names);
             RefuseTakenTypeNames(names.Values, scriptPath);
             RefuseOverwrite(p, scriptPath, content);
-            RefuseUncompilable(content);
+            RefuseUncompilableAt(scriptPath, content);
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
@@ -552,8 +552,8 @@ namespace UnityMcpPro
 
             // The agent script does not compile without a WaypointPath, so it is written along when there is none.
             string waypointContent = File.Exists(waypointFile) || waypointType != null ? null : GenerateWaypointPathScript(true, Color.cyan);
-            if (waypointContent == null) RefuseUncompilable(content);
-            else RefuseUncompilable(content, waypointContent);
+            if (waypointContent == null) RefuseUncompilableAt(scriptPath, content);
+            else RefuseUncompilableAt(scriptPath, content, waypointContent);
 
             // Add NavMeshAgent if not present
             var agent = go.GetComponent<NavMeshAgent>();

@@ -338,12 +338,14 @@ public static class McpDynamicScript
         /// <summary>
         /// The errors Unity would find in new scripts, as "CS0542: ...". Null when they can't be
         /// checked, because no compiler was found. The scripts are only compiled, never loaded.
+        /// With an `assembly` they are compiled as a part of it, with its references and defines.
         /// </summary>
-        public static List<string> FindCompileErrors(string[] codes)
+        public static List<string> FindCompileErrors(string[] codes, UnityEditor.Compilation.Assembly assembly = null)
         {
             var roslyn = FindRoslyn(EditorApplication.applicationContentsPath);
             if (!roslyn.HasValue) return null;
-            RunRoslyn(codes, roslyn.Value, "9.0", EditorUserBuildSettings.activeScriptCompilationDefines, out var errors);
+            var references = assembly?.allReferences.Concat(new[] { assembly.outputPath }).Select(Path.GetFullPath).Where(File.Exists).Distinct();
+            RunRoslyn(codes, roslyn.Value, "9.0", assembly?.defines ?? EditorUserBuildSettings.activeScriptCompilationDefines, out var errors, references);
             return errors.Select(e => Regex.Match(e, @"error (CS\d+: .*)$")).Where(m => m.Success).Select(m => m.Groups[1].Value.Trim()).Distinct().ToList();
         }
 
@@ -355,7 +357,7 @@ public static class McpDynamicScript
         }
 
         /// <summary>Null, and the errors, when the code does not compile.</summary>
-        private static byte[] RunRoslyn(string[] codes, RoslynInvocation roslyn, string langVersion, string[] defines, out List<string> errors)
+        private static byte[] RunRoslyn(string[] codes, RoslynInvocation roslyn, string langVersion, string[] defines, out List<string> errors, IEnumerable<string> references = null)
         {
             errors = new List<string>();
             // Use a per-call GUID subdirectory to avoid collisions between concurrent
@@ -387,7 +389,7 @@ public static class McpDynamicScript
             rsp.AppendLine("/preferreduilang:en-US");
             rsp.AppendLine("/utf8output");
             rsp.AppendLine($"\"/out:{outputDll}\"");
-            foreach (var r in GetReferences())
+            foreach (var r in references ?? GetReferences())
                 rsp.AppendLine($"\"/reference:{r}\"");
             for (int i = 0; i < codes.Length; i++)
             {

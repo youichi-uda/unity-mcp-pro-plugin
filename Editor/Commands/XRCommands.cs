@@ -343,7 +343,7 @@ namespace UnityMcpPro
 
             EditorUtility.SetDirty(go);
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "gameObject", go.name },
@@ -353,7 +353,16 @@ namespace UnityMcpPro
                 { "has_rigidbody", needsRigidbody },
                 { "has_collider", true }
             };
+            string solid = interactionType == "Socket" ? SolidSocketWarning(go) : null;
+            if (solid != null) result["warning"] = solid;
+            return result;
         }
+
+        /// <summary>A socket that was there with a solid collider. Null when it has a trigger.</summary>
+        public static string SolidSocketWarning(GameObject go)
+            => go.GetComponentsInChildren<Collider>(true).Any(c => c.isTrigger) ? null
+                : $"The colliders of '{go.name}' are solid, and a socket only notices what enters a trigger, so nothing can be put into it yet. " +
+                  "Turn on isTrigger of its collider with update_component, or add a trigger that is larger than the solid one with add_collider.";
 
         private static object AddXRController(Dictionary<string, object> p)
         {
