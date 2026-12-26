@@ -86,52 +86,36 @@ namespace UnityMcpPro
             // Look for existing rig child
             foreach (Transform child in root.transform)
             {
-                if (child.GetComponent(rigType) != null)
-                    return child;
+                var rig = child.GetComponent(rigType);
+                if (rig == null) continue;
+                EnsureInLayers(root, rig);
+                return child;
             }
 
             // Create new rig
             var rigGo = new GameObject(rigName);
             Undo.RegisterCreatedObjectUndo(rigGo, "Create Rig");
             rigGo.transform.SetParent(root.transform, false);
-            Undo.AddComponent(rigGo, rigType);
-
-            // Add rig to RigBuilder layers
-            var rigBuilder = EnsureRigBuilder(root);
-            var layersProp = rigBuilder.GetType().GetProperty("layers") ??
-                             rigBuilder.GetType().GetProperty("RigLayers");
-            if (layersProp != null)
-            {
-                var layers = layersProp.GetValue(rigBuilder);
-                var addMethod = layers.GetType().GetMethod("Add");
-                if (addMethod != null)
-                {
-                    // Create RigLayer struct/class
-                    var rigLayerType = GetRiggingType(RigLayerTypeName);
-
-                    if (rigLayerType != null)
-                    {
-                        var rigComponent = rigGo.GetComponent(GetRiggingType(RigTypeName));
-                        var ctor = rigLayerType.GetConstructor(new[] { GetRiggingType(RigTypeName), typeof(bool) });
-                        if (ctor != null)
-                        {
-                            var layer = ctor.Invoke(new object[] { rigComponent, true });
-                            addMethod.Invoke(layers, new[] { layer });
-                        }
-                        else
-                        {
-                            ctor = rigLayerType.GetConstructor(new[] { GetRiggingType(RigTypeName) });
-                            if (ctor != null)
-                            {
-                                var layer = ctor.Invoke(new object[] { rigComponent });
-                                addMethod.Invoke(layers, new[] { layer });
-                            }
-                        }
-                    }
-                }
-            }
-
+            EnsureInLayers(root, Undo.AddComponent(rigGo, rigType));
             return rigGo.transform;
+        }
+
+        /// <summary>The RigBuilder runs only the rigs in its list, so a rig that is not there does nothing.</summary>
+        private static void EnsureInLayers(GameObject root, Component rig)
+        {
+            var rigBuilder = EnsureRigBuilder(root);
+            var layers = Member.Get(rigBuilder, "layers") as System.Collections.IList;
+            var layerType = GetRiggingType(RigLayerTypeName);
+            var withActive = layerType?.GetConstructor(new[] { rig.GetType(), typeof(bool) });
+            var plain = layerType?.GetConstructor(new[] { rig.GetType() });
+            if (layers == null || withActive == null && plain == null)
+                throw new InvalidOperationException($"This version of Animation Rigging is not supported: {rig.name} could not be added to the RigBuilder's list, so it would not move anything.");
+
+            foreach (var layer in layers)
+                if (Member.Get(layer, "rig") as UnityEngine.Object == rig) return;
+            RecordUndo(rigBuilder, "Add Rig Layer");
+            layers.Add(withActive != null ? withActive.Invoke(new object[] { rig, true }) : plain.Invoke(new object[] { rig }));
+            EditorUtility.SetDirty(rigBuilder);
         }
 
         private static object AddRigConstraint(Dictionary<string, object> p)
@@ -462,44 +446,7 @@ namespace UnityMcpPro
             if (weightProp != null && weightProp.CanWrite)
                 weightProp.SetValue(rigComponent, weight);
 
-            // Add to RigBuilder layers
-            var rigBuilder = root.GetComponent(GetRiggingType(RigBuilderTypeName));
-            if (rigBuilder != null)
-            {
-                var layersProp = rigBuilder.GetType().GetProperty("layers") ??
-                                 rigBuilder.GetType().GetProperty("RigLayers");
-                if (layersProp != null)
-                {
-                    try
-                    {
-                        var layers = layersProp.GetValue(rigBuilder);
-                        var addMethod = layers.GetType().GetMethod("Add");
-                        if (addMethod != null)
-                        {
-                            var rigLayerType = GetRiggingType(RigLayerTypeName);
-                            var ctor = rigLayerType?.GetConstructor(new[] { rigType, typeof(bool) });
-                            if (ctor != null)
-                            {
-                                var layer = ctor.Invoke(new object[] { rigComponent, true });
-                                addMethod.Invoke(layers, new[] { layer });
-                            }
-                            else
-                            {
-                                ctor = rigLayerType?.GetConstructor(new[] { rigType });
-                                if (ctor != null)
-                                {
-                                    var layer = ctor.Invoke(new object[] { rigComponent });
-                                    addMethod.Invoke(layers, new[] { layer });
-                                }
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Debug.LogWarning($"Could not add rig to RigBuilder layers: {ex.Message}");
-                    }
-                }
-            }
+            EnsureInLayers(root, rigComponent);
 
             EditorUtility.SetDirty(root);
 
