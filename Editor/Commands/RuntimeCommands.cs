@@ -171,7 +171,13 @@ public static class McpDynamicScript
         {
             // A Transform is a list of its children.
             if (!(result is System.Collections.IEnumerable many) || result is string || result is UnityEngine.Object) return result?.ToString();
-            return DebugCommands.RuntimeValue(result is System.Collections.ICollection ? result : many.Cast<object>().Take(1000).ToList());
+            if (result is System.Collections.ICollection) return DebugCommands.RuntimeValue(result);
+            // An iterator may never end.
+            const int most = 1000;
+            var read = many.Cast<object>().Take(most + 1).ToList();
+            var shown = DebugCommands.RuntimeValue(read);
+            if (read.Count > most && shown is List<object> items) items[items.Count - 1] = $"... at least {read.Count - (items.Count - 1)} more";
+            return shown;
         }
 
         private static object ExecuteGameScript(Dictionary<string, object> p)
@@ -598,6 +604,8 @@ public static class McpDynamicScript
         {
             foreach (var t in button.GetComponentsInChildren<Transform>(!button.gameObject.activeInHierarchy))
             {
+                // The label of a button inside this one, such as Buy on an item card
+                if (t.GetComponentInParent<Button>(true) != button) continue;
                 if (t.TryGetComponent<Text>(out var text)) return text.text;
                 var tmp = TmpComponent(t.gameObject, "TMP_Text");
                 if (tmp != null) return Member.Get(tmp, "text")?.ToString();

@@ -41,7 +41,7 @@ namespace UnityMcpPro
             var component = ComponentFor(type, out var lightType);
             GameObject go;
 
-            switch (type.ToLower())
+            switch (TypeKey(type))
             {
                 case "cube": go = GameObject.CreatePrimitive(PrimitiveType.Cube); break;
                 case "sphere": go = GameObject.CreatePrimitive(PrimitiveType.Sphere); break;
@@ -51,6 +51,14 @@ namespace UnityMcpPro
                 case "quad": go = GameObject.CreatePrimitive(PrimitiveType.Quad); break;
                 default: go = new GameObject(); break;
             }
+
+            // Before the component is added: in Play Mode its Awake runs at once, and may read all of this.
+            go.name = name;
+            if (parent != null) go.transform.SetParent(parent, false);
+
+            if (position.HasValue) go.transform.position = position.Value;
+            if (rotation.HasValue) go.transform.eulerAngles = rotation.Value;
+            if (scale.HasValue) go.transform.localScale = scale.Value;
 
             if (component != null)
             {
@@ -62,12 +70,6 @@ namespace UnityMcpPro
                 }
                 if (made is Light light && lightType.HasValue) light.type = lightType.Value;
             }
-            go.name = name;
-            if (parent != null) go.transform.SetParent(parent, false);
-
-            if (position.HasValue) go.transform.position = position.Value;
-            if (rotation.HasValue) go.transform.eulerAngles = rotation.Value;
-            if (scale.HasValue) go.transform.localScale = scale.Value;
 
             // Last: a redo brings the object back as it is here.
             Undo.RegisterCreatedObjectUndo(go, $"MCP: Create {name}");
@@ -81,6 +83,8 @@ namespace UnityMcpPro
             };
         }
 
+        private static string TypeKey(string type) => type.Trim().ToLowerInvariant().Replace(" ", "").Replace("_", "").Replace("-", "");
+
         /// <summary>
         /// The component that makes an object of this type, or null for an empty one and the basic
         /// shapes. An unknown type is an error: it used to give an empty object.
@@ -88,7 +92,7 @@ namespace UnityMcpPro
         private static Type ComponentFor(string type, out LightType? lightType)
         {
             lightType = null;
-            string key = type.Trim().ToLowerInvariant().Replace(" ", "").Replace("_", "").Replace("-", "");
+            string key = TypeKey(type);
             switch (key)
             {
                 case "": case "empty": case "gameobject": case "none": case "transform":
@@ -377,26 +381,39 @@ namespace UnityMcpPro
             if (go.transform.parent != newParent)
                 throw new InvalidOperationException($"Unity did not move '{go.name}' (see the console); it is still at {GetGameObjectPath(go)}");
 
+            string note = null;
             if (siblingIndex >= 0)
             {
-                if (newParent == null) Undo.SetSiblingIndex(go.transform, siblingIndex, $"MCP: Move {go.name}");
-                else
+                if (newParent != null)
                 {
                     Undo.RegisterChildrenOrderUndo(newParent, $"MCP: Move {go.name}");
                     go.transform.SetSiblingIndex(siblingIndex);
+                }
+                else if (UndoSetSiblingIndex != null)
+                    UndoSetSiblingIndex.Invoke(null, new object[] { go.transform, siblingIndex, $"MCP: Move {go.name}" });
+                else
+                {
+                    go.transform.SetSiblingIndex(siblingIndex);
+                    note = "This Unity version has no undo for the order of objects at the top of the scene, so an undo may leave the order as it is now.";
                 }
             }
 
             EditorUtility.SetDirty(go);
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
                 { "gameObject", go.name },
                 { "newPath", GetGameObjectPath(go) },
                 { "siblingIndex", go.transform.GetSiblingIndex() }
             };
+            if (note != null) result["note"] = note;
+            return result;
         }
+
+        /// <summary>Null on 2021.3 and on the first 2022.3 releases. No version symbol tells those from 2022.3.10, which has it.</summary>
+        private static readonly System.Reflection.MethodInfo UndoSetSiblingIndex =
+            typeof(Undo).GetMethod("SetSiblingIndex", new[] { typeof(Transform), typeof(int), typeof(string) });
 
         private static bool IsFixedInPrefab(GameObject go)
             => !EditorApplication.isPlaying && PrefabUtility.IsPartOfPrefabInstance(go) &&
@@ -458,12 +475,17 @@ namespace UnityMcpPro
             var candidates = scenes.SelectMany(s => s.GetRootGameObjects())
                 .SelectMany(root => root.GetComponentsInChildren<Transform>(includeInactive)).Select(t => t.gameObject).ToList();
 
+            // DontDestroyOnLoad objects are in a scene that is not listed.
+            if (EditorApplication.isPlaying)
+                candidates.AddRange(FindObjectsByTypeCompat(typeof(Transform), includeInactive).Cast<Transform>()
+                    .Select(t => t.gameObject).Where(g => !scenes.Contains(g.scene)));
+
             if (!string.IsNullOrEmpty(tag))
             {
                 if (!UnityEditorInternal.InternalEditorUtility.tags.Contains(tag))
                     throw new ArgumentException($"Tag not found: {tag}");
                 candidates.RemoveAll(c => !c.CompareTag(tag));
-                // Those in no listed scene: DontDestroyOnLoad objects in Play Mode.
+                // Those in no listed scene.
                 candidates.AddRange(GameObject.FindGameObjectsWithTag(tag).Except(candidates).ToList());
             }
 
