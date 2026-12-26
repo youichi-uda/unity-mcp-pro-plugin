@@ -146,6 +146,8 @@ namespace UnityMcpPro.Tests
             Assert.AreEqual("new Color(1f, 0f, 0.5f, 1f)", BaseCommand.ColorCode(BaseCommand.ParseNamedColor("1,0,0.5")));
             Assert.AreEqual(1f, BaseCommand.ParseNamedColor("orange").r);
             Assert.Throws<ArgumentException>(() => BaseCommand.ParseNamedColor("no such color"));
+            foreach (var color in typeof(Color).GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).Where(c => c.PropertyType == typeof(Color)))
+                Assert.AreEqual(color.GetValue(null), BaseCommand.ParseNamedColor(color.Name), color.Name);
         }
 
         [TestCase("float", "0.5f", " = 0.5f")]
@@ -164,7 +166,7 @@ namespace UnityMcpPro.Tests
 
 #pragma warning disable CS0169, CS0649
         private class Parent : MonoBehaviour { [SerializeField] private int secret; public Action OnDied; }
-        private class Child : Parent { public int life; public readonly int ro; public Dictionary<string, int> map; public List<Vector3> points; [NonSerialized] public int skipped; private int hidden; }
+        private class Child : Parent { public int life; public readonly int ro; public Dictionary<string, int> map; public List<Vector3> points; public List<List<int>> grid; public List<int>[] rows; [NonSerialized] public int skipped; private int hidden; }
 #pragma warning restore CS0169, CS0649
 
         [Test]
@@ -226,10 +228,124 @@ namespace UnityMcpPro.Tests
                 File.WriteAllText(Path.Combine(folder, "moved.txt"), "mine");
                 WritePackage(_file, ("a1/asset", "one"), ("a1/pathname", "same.txt\n00"), ("./b2/pathname", "old.txt"), ("./b2/asset", "theirs"), ("c3/pathname", "new.txt"), ("c3/asset", "x"));
                 var seen = new Dictionary<string, bool>();
-                PackageCommands.ReadPackage(_file, guid => guid == "b2" ? "moved.txt" : "", folder, (path, differs) => seen[path] = differs);
+                PackageCommands.ReadPackage(_file, guid => guid == "b2" ? "moved.txt" : "", folder, (path, differs, settings) => seen[path] = differs);
                 CollectionAssert.AreEquivalent(new Dictionary<string, bool> { { "same.txt", false }, { "moved.txt", true }, { "new.txt", false } }, seen);
             }
             finally { Directory.Delete(folder, true); }
+        }
+
+        [Test]
+        public void ReadPackage_FindsOtherImportSettings_AndEmptyFiles()
+        {
+            string folder = _file + "-project";
+            Directory.CreateDirectory(folder);
+            try
+            {
+                foreach (string name in new[] { "same", "set", "filled" }) File.WriteAllText(Path.Combine(folder, name), name == "filled" ? "mine" : "x");
+                File.WriteAllText(Path.Combine(folder, "same.meta"), "guid: 1\r\nwrap: 0\r\n");
+                File.WriteAllText(Path.Combine(folder, "set.meta"), "guid: b\nwrap: 1\n");
+                WritePackage(_file, ("a/asset", "x"), ("a/asset.meta", "guid: a\nwrap: 0\n"), ("a/pathname", "same"),
+                    ("b/asset", "x"), ("b/asset.meta", "guid: b\nwrap: 0\n"), ("b/pathname", "set"), ("c/asset", ""), ("c/pathname", "filled"));
+                var seen = new Dictionary<string, string>();
+                PackageCommands.ReadPackage(_file, guid => "", folder, (path, differs, settings) => seen[path] = $"{differs} {settings}");
+                CollectionAssert.AreEquivalent(new Dictionary<string, string> { { "same", "False False" }, { "set", "False True" }, { "filled", "True False" } }, seen);
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+
+        [Test]
+        public void ReadPackage_CutInAHeader_IsDamaged()
+        {
+            WritePackage(_file, ("a/pathname", "one.txt"));
+            byte[] whole;
+            using (var gzip = new GZipStream(File.OpenRead(_file), CompressionMode.Decompress))
+            using (var memory = new MemoryStream())
+            {
+                gzip.CopyTo(memory);
+                whole = memory.ToArray();
+            }
+            whole[1024] = (byte)'b';
+            using (var gzip = new GZipStream(File.Create(_file), CompressionMode.Compress)) gzip.Write(whole, 0, 1100);
+            Assert.Throws<InvalidDataException>(() => PackageCommands.ReadPackage(_file, guid => "", Path.GetTempPath(), (path, differs, settings) => { }));
+        }
+
+        [TestCase("Standalone, Android", false)]
+        [TestCase("7", false)]
+        [TestCase("Nonsense", false)]
+        [TestCase(" android ", true)]
+        public void PlatformName_IsOneName(string name, bool expected)
+            => Assert.AreEqual(expected, BuildCommands.TryReadName<UnityEditor.BuildTargetGroup>(name, out _));
+
+        [Test]
+        public void PackedWith_StopsAtAddressableAssets()
+        {
+            var needs = new Dictionary<string, string[]>
+            {
+                { "a.prefab", new[] { "shared.mat", "own.png", "both.mesh", "Code.cs" } }, { "b.prefab", new[] { "shared.mat", "both.mesh" } },
+                { "shared.mat", new[] { "tex.png" } }, { "both.mesh", new[] { "deep.asset" } }, { "deep.asset", new[] { "both.mesh" } }
+            };
+            var packed = AddressableCommands.PackedWith(new Dictionary<string, HashSet<string>>
+            {
+                { "A", new HashSet<string> { "a.prefab" } }, { "B", new HashSet<string> { "b.prefab" } }, { "C", new HashSet<string> { "shared.mat" } }
+            }, path => needs.TryGetValue(path, out var direct) ? direct : new string[0]);
+            CollectionAssert.AreEquivalent(new[] { "own.png:A", "both.mesh:A,B", "deep.asset:A,B", "tex.png:C" }, packed.Select(d => d.Key + ":" + string.Join(",", d.Value.OrderBy(g => g))));
+        }
+
+        [TestCase("string", true)]
+        [TestCase("System.String", true)]
+        [TestCase("global::System.String", true)]
+        [TestCase("FixedString64Bytes", false)]
+        [TestCase("Game.String", false)]
+        public void NetworkVariable_TextTypes(string type, bool expected) => Assert.AreEqual(expected, NetcodeCommands.IsText(type));
+
+        [Test]
+        public void SocketWarning_OnlyWithoutATrigger()
+        {
+            var box = _root.AddComponent<BoxCollider>();
+            StringAssert.Contains("solid", XRCommands.SolidSocketWarning(_root));
+            box.isTrigger = true;
+            Assert.IsNull(XRCommands.SolidSocketWarning(_root));
+        }
+
+        [Test]
+        public void SystemGroup_HasToExist()
+        {
+            Assert.AreEqual("global::UnityEngine.BoxCollider", ECSCommands.ResolveGroup("BoxCollider", typeof(Collider)));
+            Assert.AreEqual("global::UnityEngine.BoxCollider", ECSCommands.ResolveGroup("UnityEngine.BoxCollider", typeof(Collider)));
+            Assert.Throws<ArgumentException>(() => ECSCommands.ResolveGroup("BoxColider", typeof(Collider)));
+            Assert.Throws<ArgumentException>(() => ECSCommands.ResolveGroup("Camera", typeof(Collider)));
+        }
+
+        [TestCase("{ \"includePlatforms\": [ \"Editor\" ] }", true)]
+        [TestCase("{ \"includePlatforms\": [\"Editor\", \"Android\"] }", false)]
+        [TestCase("{ \"includePlatforms\": [], \"defineConstraints\": [ \"A\", \"UNITY_INCLUDE_TESTS\" ] }", true)]
+        [TestCase("{ \"name\": \"Editor\" }", false)]
+        public void EditorOnly_GoesByTheDefinition(string definition, bool expected) => Assert.AreEqual(expected, BaseCommand.IsEditorOnly(definition));
+
+        [Test]
+        public void CompileCheck_UsesTheReferencesOfTheAssembly()
+        {
+            string code = "public class McpA : UnityEngine.MonoBehaviour { void Start() { UnityMcpPro.Tests.HonestAnswersTests t = null; UnityMcpPro.BaseCommand.TextCode(null); } }";
+            var assemblies = UnityEditor.Compilation.CompilationPipeline.GetAssemblies(UnityEditor.Compilation.AssembliesType.Editor);
+            var errors = RuntimeCommands.FindCompileErrors(new[] { code }, assemblies.First(a => a.name == "com.unity-mcp-pro.editor.tests"));
+            if (errors == null) Assert.Ignore("No compiler was found in this editor");
+            CollectionAssert.IsEmpty(errors);
+            errors = RuntimeCommands.FindCompileErrors(new[] { code }, assemblies.First(a => a.name == "com.unity-mcp-pro.editor"));
+            Assert.IsTrue(errors.All(e => e.Contains("Tests")) && errors.Count > 0, string.Join(" | ", errors));
+        }
+
+        [Test]
+        public void EditScript_SaysWhatDidNotChange()
+        {
+            object Swap(params string[] texts) => Enumerable.Range(0, texts.Length / 2)
+                .Select(i => (object)new Dictionary<string, object> { { "search", texts[i * 2] }, { "replace", texts[i * 2 + 1] } }).ToList();
+            File.WriteAllText(_file, "one two");
+            Assert.Throws<ArgumentException>(() => Run("edit_script", "path", _file, "replacements", Swap("one", "one", "nope", "x")));
+            var result = Run("edit_script", "path", _file, "replacements", Swap("one", "1", "nope", "x", "two", "two"));
+            Assert.AreEqual("1 two", File.ReadAllText(_file));
+            Assert.AreEqual(1, result["places_changed"]);
+            CollectionAssert.AreEqual(new object[] { 2 }, (List<object>)result["not_found"]);
+            StringAssert.Contains("number 3", (string)result["warning"]);
         }
     }
 }

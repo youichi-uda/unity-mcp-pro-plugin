@@ -47,7 +47,7 @@ namespace UnityMcpPro
             RefuseTakenTypeNames(names.Values, scriptPath);
             RefuseOverwrite(p, scriptPath, content,
                 "To reuse the script on another object, use attach_script and update_component.");
-            RefuseUncompilable(content);
+            RefuseUncompilableAt(scriptPath, content);
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
@@ -339,7 +339,7 @@ namespace UnityMcpPro
             RefuseOverwrite(p, scriptPath, content);
             RefuseOverwrite(p, itemDataPath, itemDataContent,
                 "The inventory script needs its own ItemData class next to it.");
-            RefuseUncompilable(content, itemDataContent);
+            RefuseUncompilableAt(scriptPath, content, itemDataContent);
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
@@ -726,7 +726,7 @@ namespace UnityMcpPro
             RefuseTakenTypeNames(names.Values, scriptPath);
             RefuseOverwrite(p, scriptPath, content,
                 "To reuse the script on another object, use attach_script and update_component.");
-            RefuseUncompilable(content);
+            RefuseUncompilableAt(scriptPath, content);
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);
@@ -1096,7 +1096,7 @@ namespace UnityMcpPro
             RefuseOverwrite(p, scriptPath, systemContent);
             RefuseOverwrite(p, nodeScriptPath, nodeContent,
                 "The dialogue script needs its own DialogueNode class next to it.");
-            RefuseUncompilable(systemContent, nodeContent);
+            RefuseUncompilableAt(scriptPath, systemContent, nodeContent);
 
             string dir = Path.GetDirectoryName(
                 Path.Combine(ProjectRoot, scriptPath)
@@ -1430,7 +1430,7 @@ namespace UnityMcpPro
             RefuseTakenTypeNames(names.Values, scriptPath);
             RefuseOverwrite(p, scriptPath, content,
                 "To reuse the script on another object, use attach_script and update_component.");
-            RefuseUncompilable(content);
+            RefuseUncompilableAt(scriptPath, content);
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
 
             string dir = Path.GetDirectoryName(fullPath);

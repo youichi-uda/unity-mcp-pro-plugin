@@ -67,9 +67,10 @@ namespace UnityMcpPro
             // Generate the script first, so nothing changes when it can't be written
             string className = Path.GetFileNameWithoutExtension(scriptPath);
             string scriptContent = GenerateCharacterMovementScript(className, speed, jumpHeight, gravity);
+            RefuseTakenTypeNames(new[] { className }, scriptPath);
             RefuseOverwrite(p, scriptPath, scriptContent,
                 "To reuse the script on another object, use attach_script and update_component.");
-            RefuseUncompilable(scriptContent);
+            RefuseUncompilableAt(scriptPath, scriptContent);
 
             // Add CharacterController if not present
             var cc = go.GetComponent<CharacterController>();
@@ -192,9 +193,10 @@ public class {className} : MonoBehaviour
             // Generate the script first, so nothing changes when it can't be written
             string className = Path.GetFileNameWithoutExtension(scriptPath);
             string scriptContent = GenerateFPSControllerScript(className, moveSpeed, lookSensitivity, sprintMultiplier);
+            RefuseTakenTypeNames(new[] { className }, scriptPath);
             RefuseOverwrite(p, scriptPath, scriptContent,
                 "To reuse the script on another object, use attach_script and update_component.");
-            RefuseUncompilable(scriptContent);
+            RefuseUncompilableAt(scriptPath, scriptContent);
 
             // Add CharacterController if not present
             var cc = go.GetComponent<CharacterController>();
@@ -408,9 +410,10 @@ public class {className} : MonoBehaviour
             // Generate the script first, so nothing changes when it can't be written
             string className = Path.GetFileNameWithoutExtension(scriptPath);
             string scriptContent = GenerateTPSControllerScript(className, moveSpeed, rotationSpeed, cameraDistance);
+            RefuseTakenTypeNames(new[] { className }, scriptPath);
             RefuseOverwrite(p, scriptPath, scriptContent,
                 "To reuse the script on another object, use attach_script and update_component.");
-            RefuseUncompilable(scriptContent);
+            RefuseUncompilableAt(scriptPath, scriptContent);
 
             // Add CharacterController if not present
             var cc = go.GetComponent<CharacterController>();
@@ -623,13 +626,14 @@ public class {className} : MonoBehaviour
             // Generate the script first, so nothing changes when it can't be written
             string className = Path.GetFileNameWithoutExtension(scriptPath);
             string scriptContent = GeneratePlatformerControllerScript(className, moveSpeed, jumpForce, coyoteTime);
-            RefuseOverwrite(p, scriptPath, scriptContent,
-                "To reuse the script on another object, use attach_script and update_component.");
-            RefuseUncompilable(scriptContent);
             if (go.GetComponent<Rigidbody>() != null || go.GetComponent<Collider>() != null || go.GetComponent<CharacterController>() != null)
                 throw new InvalidOperationException(
                     $"'{go.name}' has 3D physics components (Rigidbody/Collider/CharacterController); the platformer controller " +
                     "uses 2D physics, and Unity can't mix them on one GameObject. Use a 2D object (e.g. a sprite) or remove the 3D components.");
+            RefuseTakenTypeNames(new[] { className }, scriptPath);
+            RefuseOverwrite(p, scriptPath, scriptContent,
+                "To reuse the script on another object, use attach_script and update_component.");
+            RefuseUncompilableAt(scriptPath, scriptContent);
 
             // Add Rigidbody2D if not present
             var rb = go.GetComponent<Rigidbody2D>();

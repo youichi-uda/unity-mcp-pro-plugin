@@ -84,7 +84,7 @@ namespace UnityMcpPro
                     string fieldType = field.ContainsKey("type") ? field["type"].ToString() : "default";
                     if (string.IsNullOrEmpty(fieldName)) continue;
                     if (fieldType == "space" || fieldType == "header" || fieldType == "button") continue;
-                    sb.AppendLine($"    private SerializedProperty _{fieldName};");
+                    sb.AppendLine($"    private SerializedProperty {VariableOf(fieldName)};");
                 }
 
                 // Foldout booleans
@@ -95,7 +95,7 @@ namespace UnityMcpPro
                     string fieldType = field.ContainsKey("type") ? field["type"].ToString() : "default";
                     string fieldName = field.ContainsKey("name") ? field["name"].ToString() : "";
                     if (fieldType == "foldout")
-                        sb.AppendLine($"    private bool _show{fieldName} = true;");
+                        sb.AppendLine($"    private bool _show{VariableOf(fieldName)} = true;");
                 }
             }
             else
@@ -103,7 +103,7 @@ namespace UnityMcpPro
                 // Auto-generate from discovered fields
                 foreach (var field in discoveredFields)
                 {
-                    sb.AppendLine($"    private SerializedProperty _{field["name"]};");
+                    sb.AppendLine($"    private SerializedProperty {VariableOf(field["name"])};");
                 }
             }
 
@@ -120,14 +120,14 @@ namespace UnityMcpPro
                     string fieldName = field.ContainsKey("name") ? field["name"].ToString() : "";
                     string fieldType = field.ContainsKey("type") ? field["type"].ToString() : "default";
                     if (string.IsNullOrEmpty(fieldName) || fieldType == "space" || fieldType == "header" || fieldType == "button") continue;
-                    sb.AppendLine($"        _{fieldName} = serializedObject.FindProperty(\"{fieldName}\");");
+                    sb.AppendLine($"        {VariableOf(fieldName)} = serializedObject.FindProperty(\"{fieldName}\");");
                 }
             }
             else
             {
                 foreach (var field in discoveredFields)
                 {
-                    sb.AppendLine($"        _{field["name"]} = serializedObject.FindProperty(\"{field["name"]}\");");
+                    sb.AppendLine($"        {VariableOf(field["name"])} = serializedObject.FindProperty(\"{field["name"]}\");");
                 }
             }
 
@@ -146,30 +146,31 @@ namespace UnityMcpPro
                     if (field == null) continue;
                     string fieldName = field.ContainsKey("name") ? field["name"].ToString() : "";
                     string fieldType = field.ContainsKey("type") ? field["type"].ToString() : "default";
-                    string label = field.ContainsKey("label") ? field["label"].ToString() : fieldName;
+                    string label = field.ContainsKey("label") ? field["label"].ToString() : PropertyOf(fieldName) ?? fieldName;
+                    string variable = VariableOf(fieldName);
 
                     switch (fieldType)
                     {
                         case "slider":
                             float min = GetFloatParam(field, "min", 0f);
                             float max = GetFloatParam(field, "max", 1f);
-                            sb.AppendLine($"        EditorGUILayout.Slider(_{fieldName}, {FloatCode(min)}, {FloatCode(max)}, new GUIContent({TextCode(label)}));");
+                            sb.AppendLine($"        EditorGUILayout.Slider({variable}, {FloatCode(min)}, {FloatCode(max)}, new GUIContent({TextCode(label)}));");
                             break;
                         case "color":
-                            sb.AppendLine($"        EditorGUILayout.PropertyField(_{fieldName}, new GUIContent({TextCode(label)}));");
+                            sb.AppendLine($"        EditorGUILayout.PropertyField({variable}, new GUIContent({TextCode(label)}));");
                             break;
                         case "gradient":
-                            sb.AppendLine($"        EditorGUILayout.PropertyField(_{fieldName}, new GUIContent({TextCode(label)}));");
+                            sb.AppendLine($"        EditorGUILayout.PropertyField({variable}, new GUIContent({TextCode(label)}));");
                             break;
                         case "reorderable_list":
-                            sb.AppendLine($"        EditorGUILayout.PropertyField(_{fieldName}, new GUIContent({TextCode(label)}), true);");
+                            sb.AppendLine($"        EditorGUILayout.PropertyField({variable}, new GUIContent({TextCode(label)}), true);");
                             break;
                         case "foldout":
-                            sb.AppendLine($"        _show{fieldName} = EditorGUILayout.Foldout(_show{fieldName}, {TextCode(label)}, true);");
-                            sb.AppendLine($"        if (_show{fieldName})");
+                            sb.AppendLine($"        _show{variable} = EditorGUILayout.Foldout(_show{variable}, {TextCode(label)}, true);");
+                            sb.AppendLine($"        if (_show{variable})");
                             sb.AppendLine("        {");
                             sb.AppendLine("            EditorGUI.indentLevel++;");
-                            sb.AppendLine($"            EditorGUILayout.PropertyField(_{fieldName}, true);");
+                            sb.AppendLine($"            EditorGUILayout.PropertyField({variable}, true);");
                             sb.AppendLine("            EditorGUI.indentLevel--;");
                             sb.AppendLine("        }");
                             break;
@@ -186,7 +187,7 @@ namespace UnityMcpPro
                             sb.AppendLine($"        EditorGUILayout.LabelField({TextCode(label)}, EditorStyles.boldLabel);");
                             break;
                         default:
-                            sb.AppendLine($"        EditorGUILayout.PropertyField(_{fieldName}, new GUIContent({TextCode(label)}));");
+                            sb.AppendLine($"        EditorGUILayout.PropertyField({variable}, new GUIContent({TextCode(label)}));");
                             break;
                     }
                 }
@@ -196,9 +197,9 @@ namespace UnityMcpPro
                 // Auto-generated fields
                 foreach (var field in discoveredFields)
                 {
-                    string fieldName = field["name"];
+                    string variable = VariableOf(field["name"]);
                     // Null when Unity does not save a field of this type.
-                    sb.AppendLine($"        if (_{fieldName} != null) EditorGUILayout.PropertyField(_{fieldName}, true);");
+                    sb.AppendLine($"        if ({variable} != null) EditorGUILayout.PropertyField({variable}, true);");
                 }
 
                 if (discoveredFields.Count == 0)
@@ -213,7 +214,7 @@ namespace UnityMcpPro
             sb.AppendLine("}");
 
             RefuseOverwrite(p, scriptPath, sb.ToString());
-            RefuseUncompilable(sb.ToString());
+            RefuseUncompilableAt(scriptPath, sb.ToString());
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))
@@ -233,6 +234,17 @@ namespace UnityMcpPro
             WarnOutsideEditorFolder(result, scriptPath);
             return result;
         }
+
+        /// <summary>"Speed" for the field that C# makes for [field: SerializeField] float Speed { get; set; }, else null.</summary>
+        private static string PropertyOf(string fieldName)
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(fieldName, "^<(.+)>k__BackingField$");
+            return match.Success ? match.Groups[1].Value : null;
+        }
+
+        /// <summary>The variable for a field in the generated inspector. The field of a property has &lt; and &gt; in its name.</summary>
+        private static string VariableOf(string fieldName)
+            => "_" + (PropertyOf(fieldName) is string property ? property + "_property" : fieldName);
 
         private static object CreateEditorWindow(Dictionary<string, object> p)
         {
@@ -400,7 +412,7 @@ namespace UnityMcpPro
             sb.AppendLine("}");
 
             RefuseOverwrite(p, scriptPath, sb.ToString());
-            RefuseUncompilable(sb.ToString());
+            RefuseUncompilableAt(scriptPath, sb.ToString());
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))
@@ -464,10 +476,14 @@ namespace UnityMcpPro
             return found.GroupBy(f => f.Name).Select(g => g.First()).ToList();
         }
 
+        /// <summary>What an array or a list holds, null for other types. Unity does not save a list of lists.</summary>
+        private static Type ItemOf(Type type)
+            => type.IsArray ? type.GetElementType() : type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>) ? type.GetGenericArguments()[0] : null;
+
         private static bool IsSaved(Type type)
         {
-            if (type.IsArray) return type.GetArrayRank() == 1 && !type.GetElementType().IsArray && IsSaved(type.GetElementType());
-            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>)) return IsSaved(type.GetGenericArguments()[0]);
+            var item = ItemOf(type);
+            if (item != null) return (!type.IsArray || type.GetArrayRank() == 1) && ItemOf(item) == null && IsSaved(item);
             if (typeof(Delegate).IsAssignableFrom(type) || type.IsInterface || type == typeof(decimal) || type == typeof(object)) return false;
             if (type.IsPrimitive || type.IsEnum || type == typeof(string) || typeof(UnityEngine.Object).IsAssignableFrom(type)) return true;
             // Dictionary, DateTime and the like are [Serializable] for .NET, but not for Unity.
@@ -540,7 +556,7 @@ namespace UnityMcpPro
                         "Fields have to be public or have [SerializeField], and be of a type Unity can save.");
                 if (type == "slider" && found.FieldType != typeof(float) && found.FieldType != typeof(int))
                     throw new ArgumentException($"A slider needs a float or int, and '{name}' is a {found.FieldType.Name}; nothing was written");
-                if (!members.Add("_" + name) || (type == "foldout" && !members.Add("_show" + name)))
+                if (!members.Add(VariableOf(name)) || (type == "foldout" && !members.Add("_show" + VariableOf(name))))
                     throw new ArgumentException($"The field '{name}' is listed twice; nothing was written");
             }
         }
@@ -577,6 +593,7 @@ namespace UnityMcpPro
             sb.AppendLine($"public class {drawerClass} : UnityEditor.PropertyDrawer");
             sb.AppendLine("{");
 
+            bool chosen = fields != null && fields.Length > 0;
             if (layout == "custom" || (isAttribute && (fields == null || fields.Length == 0)))
             {
                 // The value stays in the inspector until the drawing is written.
@@ -665,17 +682,12 @@ namespace UnityMcpPro
                 sb.AppendLine("        {");
                 sb.AppendLine("            EditorGUI.indentLevel++;");
                 sb.AppendLine("            float y = position.y + EditorGUIUtility.singleLineHeight + EditorGUIUtility.standardVerticalSpacing;");
-                sb.AppendLine("            var iter = property.Copy();");
-                sb.AppendLine("            var end = property.GetEndProperty();");
-                sb.AppendLine("            iter.NextVisible(true);");
-                sb.AppendLine("            do");
-                sb.AppendLine("            {");
-                sb.AppendLine("                if (SerializedProperty.EqualContents(iter, end)) break;");
+                sb.Append(EachField("            ", fields));
                 sb.AppendLine("                float h = EditorGUI.GetPropertyHeight(iter, true);");
                 sb.AppendLine("                EditorGUI.PropertyField(");
                 sb.AppendLine("                    new Rect(position.x, y, position.width, h), iter, true);");
                 sb.AppendLine("                y += h + EditorGUIUtility.standardVerticalSpacing;");
-                sb.AppendLine("            } while (iter.NextVisible(false));");
+                sb.AppendLine(chosen ? "            }" : "            } while (iter.NextVisible(false));");
                 sb.AppendLine("            EditorGUI.indentLevel--;");
                 sb.AppendLine("        }");
                 sb.AppendLine();
@@ -688,14 +700,9 @@ namespace UnityMcpPro
                 sb.AppendLine("            return EditorGUIUtility.singleLineHeight;");
                 sb.AppendLine();
                 sb.AppendLine("        float height = EditorGUIUtility.singleLineHeight + EditorGUIUtility.standardVerticalSpacing;");
-                sb.AppendLine("        var iter = property.Copy();");
-                sb.AppendLine("        var end = property.GetEndProperty();");
-                sb.AppendLine("        iter.NextVisible(true);");
-                sb.AppendLine("        do");
-                sb.AppendLine("        {");
-                sb.AppendLine("            if (SerializedProperty.EqualContents(iter, end)) break;");
+                sb.Append(EachField("        ", fields));
                 sb.AppendLine("            height += EditorGUI.GetPropertyHeight(iter, true) + EditorGUIUtility.standardVerticalSpacing;");
-                sb.AppendLine("        } while (iter.NextVisible(false));");
+                sb.AppendLine(chosen ? "        }" : "        } while (iter.NextVisible(false));");
                 sb.AppendLine("        return height;");
                 sb.AppendLine("    }");
             }
@@ -704,7 +711,7 @@ namespace UnityMcpPro
             sb.AppendLine("}");
 
             RefuseOverwrite(p, scriptPath, sb.ToString());
-            RefuseUncompilable(sb.ToString());
+            RefuseUncompilableAt(scriptPath, sb.ToString());
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))
@@ -720,8 +727,27 @@ namespace UnityMcpPro
                 { "target_type", targetType },
                 { "layout", layout }
             };
+            if (layout == "custom" && chosen)
+                result["note"] = "The custom layout is a start for your own drawing code and does not use fields. For these fields use single_line or multi_line.";
             WarnOutsideEditorFolder(result, scriptPath);
             return result;
+        }
+
+        /// <summary>The start of a loop in which `iter` is each of the given fields, or else each visible one.</summary>
+        private static string EachField(string indent, string[] fields)
+        {
+            var lines = fields != null && fields.Length > 0
+                ? new[]
+                {
+                    $"foreach (string name in new[] {{ {string.Join(", ", fields.Select(TextCode))} }})", "{",
+                    "    var iter = property.FindPropertyRelative(name);"
+                }
+                : new[]
+                {
+                    "var iter = property.Copy();", "var end = property.GetEndProperty();", "iter.NextVisible(true);", "do", "{",
+                    "    if (SerializedProperty.EqualContents(iter, end)) break;"
+                };
+            return string.Concat(lines.Select(line => indent + line + Environment.NewLine));
         }
 
         private static object CreateScriptableWizard(Dictionary<string, object> p)
@@ -810,7 +836,7 @@ namespace UnityMcpPro
             sb.AppendLine("}");
 
             RefuseOverwrite(p, scriptPath, sb.ToString());
-            RefuseUncompilable(sb.ToString());
+            RefuseUncompilableAt(scriptPath, sb.ToString());
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))

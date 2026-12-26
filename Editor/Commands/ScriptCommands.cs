@@ -184,7 +184,10 @@ namespace UnityMcpPro
             if (p.TryGetValue("replacements", out var replacementsObj) && replacementsObj is List<object> replacements)
             {
                 string content = ReadText(fullPath, out var encoding);
+                string before = content;
                 int totalReplacements = 0, places = 0;
+                var notFound = new List<object>();
+                var same = new List<string>();
                 var several = new List<string>();
 
                 for (int i = 0; i < replacements.Count; i++)
@@ -194,15 +197,28 @@ namespace UnityMcpPro
                     if (string.IsNullOrEmpty(search)) continue;
 
                     var pieces = content.Split(new[] { search }, StringSplitOptions.None);
-                    if (pieces.Length == 1) continue;
-                    content = string.Join(GetStringParam(rep, "replace", ""), pieces);
+                    if (pieces.Length == 1)
+                    {
+                        notFound.Add(i + 1);
+                        continue;
+                    }
                     totalReplacements++;
+                    string replace = GetStringParam(rep, "replace", "");
+                    if (replace == search)
+                    {
+                        same.Add($"{i + 1}");
+                        continue;
+                    }
+                    content = string.Join(replace, pieces);
                     places += pieces.Length - 1;
                     if (pieces.Length > 2) several.Add($"search text {i + 1} in {pieces.Length - 1} places");
                 }
 
                 if (totalReplacements == 0)
                     throw new ArgumentException($"None of the search texts are in {path}; nothing was changed. Read the script again: the text has to match exactly, spaces and line ends too.");
+                if (content == before)
+                    throw new ArgumentException($"These replacements leave {path} as it is; nothing was changed. Each needs a replace text that differs from its search text." +
+                        (notFound.Count > 0 ? $" Not in the script: search text {string.Join(", ", notFound)}." : ""));
                 if (encoding.GetString(encoding.GetBytes(content)) != content)
                     throw new ArgumentException($"{path} is saved as {encoding.WebName}, which can't hold all the letters of the new text; nothing was changed. Save the file as UTF-8 first (edit_script with content does that).");
 
@@ -216,8 +232,11 @@ namespace UnityMcpPro
                     { "replacements_made", totalReplacements },
                     { "places_changed", places }
                 };
-                if (several.Count > 0)
-                    result["warning"] = $"Every match was replaced: {string.Join(", ", several)}. To change only one, search for a longer text.";
+                var warnings = new List<string>();
+                if (several.Count > 0) warnings.Add($"Every match was replaced: {string.Join(", ", several)}. To change only one, search for a longer text.");
+                if (same.Count > 0) warnings.Add($"The search and replace texts of number {string.Join(", ", same)} are the same, so that one changed nothing.");
+                if (warnings.Count > 0) result["warning"] = string.Join(" ", warnings);
+                if (notFound.Count > 0) result["not_found"] = notFound;
                 return result;
             }
 

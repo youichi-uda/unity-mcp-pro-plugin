@@ -85,13 +85,22 @@ namespace UnityMcpPro
             return path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase) ? path : path + ".unity";
         }
 
-        /// <summary>By name only: "7" would be taken as the number of a platform.</summary>
+        /// <summary>
+        /// One name of the enum. TryParse also takes "7", and makes one other platform of "Standalone, Android".
+        /// </summary>
+        public static bool TryReadName<T>(string text, out T value) where T : struct
+        {
+            string name = Enum.GetNames(typeof(T)).FirstOrDefault(n => n.Equals(text.Trim(), StringComparison.OrdinalIgnoreCase));
+            value = name == null ? default : (T)Enum.Parse(typeof(T), name);
+            return name != null;
+        }
+
         private static BuildTargetGroup ReadTargetGroup(Dictionary<string, object> p)
         {
             string name = GetStringParam(p, "target_group");
             if (string.IsNullOrEmpty(name)) return EditorUserBuildSettings.selectedBuildTargetGroup;
-            if (!int.TryParse(name, out _) && Enum.TryParse<BuildTargetGroup>(name, true, out var group) && group != BuildTargetGroup.Unknown) return group;
-            throw new ArgumentException($"Unknown target_group: {name}. Use Standalone, Android, iOS, WebGL, ... (the group, not the build target)");
+            if (TryReadName<BuildTargetGroup>(name, out var group) && group != BuildTargetGroup.Unknown) return group;
+            throw new ArgumentException($"Unknown target_group: {name}. Use one of Standalone, Android, iOS, WebGL, ... (the group, not the build target)");
         }
 
         private static object BuildPlayer(Dictionary<string, object> p)
@@ -107,10 +116,10 @@ namespace UnityMcpPro
             BuildTarget target = EditorUserBuildSettings.activeBuildTarget;
             if (!string.IsNullOrEmpty(targetStr))
             {
-                if (!int.TryParse(targetStr, out _) && Enum.TryParse<BuildTarget>(targetStr, true, out var parsed))
+                if (TryReadName<BuildTarget>(targetStr, out var parsed))
                     target = parsed;
                 else
-                    throw new ArgumentException($"Unknown build target: {targetStr}");
+                    throw new ArgumentException($"Unknown build target: {targetStr}. Use one name, such as StandaloneWindows64 or Android. Nothing was built.");
             }
 
             var scenes = EditorBuildSettings.scenes

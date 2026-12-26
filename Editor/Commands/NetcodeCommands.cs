@@ -201,7 +201,7 @@ namespace UnityMcpPro
                 }
             }
 
-            var texts = (networkVars ?? new List<object>()).OfType<Dictionary<string, object>>().Where(v => GetStringParam(v, "type", "").ToLower() == "string").ToList();
+            var texts = (networkVars ?? new List<object>()).OfType<Dictionary<string, object>>().Where(v => IsText(GetStringParam(v, "type", ""))).ToList();
             if (texts.Count > 0)
                 throw new ArgumentException($"A NetworkVariable can't hold a string ({GetStringParam(texts[0], "name")}); nothing was written. Use FixedString64Bytes (or 32, 128, 512).");
             needsCollections |= (rpcsList ?? new List<object>()).OfType<Dictionary<string, object>>()
@@ -356,8 +356,9 @@ namespace UnityMcpPro
             if (!scriptPath.StartsWith("Assets/"))
                 scriptPath = "Assets/" + scriptPath;
 
+            RefuseTakenTypeNames(new[] { name }, scriptPath);
             RefuseOverwrite(p, scriptPath, sb.ToString());
-            RefuseUncompilable(sb.ToString());
+            RefuseUncompilableAt(scriptPath, sb.ToString());
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))
@@ -376,10 +377,13 @@ namespace UnityMcpPro
             };
         }
 
+        /// <summary>string, String, System.String and global::System.String are the same type.</summary>
+        public static bool IsText(string type) => System.Text.RegularExpressions.Regex.IsMatch(type.Trim(), @"^((global::)?System\s*\.\s*)?string$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
         private static object GetNetworkInfo(Dictionary<string, object> p)
         {
-            var networkManagerType = FindNetcodeType("NetworkManager");
-            var networkObjectType = FindNetcodeType("NetworkObject");
+            var networkManagerType = FindNetcodeType("Unity.Netcode.NetworkManager");
+            var networkObjectType = FindNetcodeType("Unity.Netcode.NetworkObject");
 
             bool netcodeInstalled = networkManagerType != null;
             var result = new Dictionary<string, object>
@@ -462,7 +466,7 @@ namespace UnityMcpPro
                     };
 
                     // Check for NetworkBehaviour components
-                    var networkBehaviourType = FindNetcodeType("NetworkBehaviour");
+                    var networkBehaviourType = FindNetcodeType("Unity.Netcode.NetworkBehaviour");
                     if (networkBehaviourType != null)
                     {
                         var behaviours = comp.gameObject.GetComponents(networkBehaviourType);

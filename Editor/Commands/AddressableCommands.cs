@@ -398,7 +398,7 @@ namespace UnityMcpPro
             var issues = new List<object>();
             var allEntries = new Dictionary<string, List<string>>(); // guid -> group names
             int totalEntries = 0;
-            var usedByGroups = new Dictionary<string, HashSet<string>>(); // dependency -> groups that need it
+            var filesOfGroups = new Dictionary<string, HashSet<string>>(); // group -> addressable files, those in folders too
 
             if (groups != null)
             {
@@ -458,13 +458,8 @@ namespace UnityMcpPro
                                 var files = System.IO.Directory.Exists(onDisk)
                                     ? AssetDatabase.FindAssets("", new[] { assetPath }).Select(AssetDatabase.GUIDToAssetPath).Where(f => !AssetDatabase.IsValidFolder(f)).Distinct().ToArray()
                                     : new[] { assetPath };
-                                foreach (var dependency in AssetDatabase.GetDependencies(files, true).Concat(files))
-                                {
-                                    if (dependency.EndsWith(".cs") || dependency.EndsWith(".dll") || dependency.EndsWith(".asmdef")) continue;
-                                    if (!usedByGroups.TryGetValue(dependency, out var users)) usedByGroups[dependency] = users = new HashSet<string>();
-                                    // Marked, because an asset that is addressable itself is in one bundle only.
-                                    users.Add(files.Contains(dependency) ? "" : gName);
-                                }
+                                if (!filesOfGroups.TryGetValue(gName, out var inGroup)) filesOfGroups[gName] = inGroup = new HashSet<string>();
+                                inGroup.UnionWith(files);
 
                                 // Estimate size
                                 var importer = AssetImporter.GetAtPath(assetPath);
@@ -513,7 +508,7 @@ namespace UnityMcpPro
             }
 
             // What several groups need without being addressable is packed into the bundles of each.
-            foreach (var shared in usedByGroups.Where(d => d.Value.Count > 1 && !d.Value.Contains("")).OrderByDescending(d => d.Value.Count).Take(100))
+            foreach (var shared in PackedWith(filesOfGroups, path => AssetDatabase.GetDependencies(path, false)).Where(d => d.Value.Count > 1).OrderByDescending(d => d.Value.Count).Take(100))
                 issues.Add(new Dictionary<string, object>
                 {
                     { "type", "duplicate_dependency" },
@@ -532,6 +527,33 @@ namespace UnityMcpPro
                 { "errors", issues.Count(i => (i as Dictionary<string, object>)?["severity"]?.ToString() == "error") },
                 { "warnings", issues.Count(i => (i as Dictionary<string, object>)?["severity"]?.ToString() == "warning") }
             };
+        }
+
+        /// <summary>
+        /// The assets that are not addressable, with the groups whose bundles get a copy because
+        /// something in them needs it. What an addressable asset needs is in the bundle of that asset only.
+        /// </summary>
+        public static Dictionary<string, HashSet<string>> PackedWith(Dictionary<string, HashSet<string>> filesOfGroups, Func<string, string[]> directDependencies)
+        {
+            var addressable = new HashSet<string>(filesOfGroups.Values.SelectMany(files => files));
+            var needs = new Dictionary<string, string[]>();
+            var packed = new Dictionary<string, HashSet<string>>();
+            foreach (var group in filesOfGroups)
+            {
+                var open = new Stack<string>(group.Value);
+                while (open.Count > 0)
+                {
+                    string path = open.Pop();
+                    if (!needs.TryGetValue(path, out var direct)) needs[path] = direct = directDependencies(path);
+                    foreach (string dependency in direct)
+                    {
+                        if (addressable.Contains(dependency) || dependency.EndsWith(".cs") || dependency.EndsWith(".dll") || dependency.EndsWith(".asmdef")) continue;
+                        if (!packed.TryGetValue(dependency, out var groups)) packed[dependency] = groups = new HashSet<string>();
+                        if (groups.Add(group.Key)) open.Push(dependency);
+                    }
+                }
+            }
+            return packed;
         }
     }
 }

@@ -219,28 +219,51 @@ namespace UnityMcpPro
         /// <summary>
         /// Call before writing generated scripts, and before changing the scene for them. One
         /// script that does not compile stops every script of the project, so it is tried first.
-        /// `codes` are the scripts that one command writes together.
+        /// `codes` are the scripts that one command writes together, the first one to `scriptPath`.
         /// </summary>
-        protected static void RefuseUncompilable(params string[] codes) => RefuseUncompilable(true, codes);
+        protected static void RefuseUncompilableAt(string scriptPath, params string[] codes) => RefuseUncompilableAt(scriptPath, true, codes);
 
-        protected static void RefuseUncompilable(bool typesAreKnown, params string[] codes)
+        protected static void RefuseUncompilableAt(string scriptPath, bool typesAreKnown, params string[] codes)
         {
-            var errors = RuntimeCommands.FindCompileErrors(codes);
+            if (!scriptPath.StartsWith("Assets/")) scriptPath = "Assets/" + scriptPath;
+            var assembly = CustomAssemblyOf(scriptPath, out string definition);
+            var errors = RuntimeCommands.FindCompileErrors(codes, assembly);
             if (errors == null) return;
 
             // What an earlier command wrote may not be compiled yet, and then nothing knows its types.
-            bool complete = typesAreKnown && !_scriptsWritten && !EditorApplication.isCompiling && !EditorUtility.scriptCompilationFailed;
-            errors = errors.Where(e => IsOwnError(int.Parse(e.Substring(2, 4)), complete)).ToList();
+            bool complete = typesAreKnown && !_beforeWriting.Any(w => TextOrNull(w.Key) != w.Value) && !EditorApplication.isCompiling && !EditorUtility.scriptCompilationFailed;
+            errors = errors.Where(e => IsOwnError(int.Parse(e.Substring(2, 4)), complete, assembly != null)).ToList();
             if (errors.Count > 0)
                 throw new ArgumentException("The script made from these arguments would not compile, and that would stop every script in the project; nothing was written. " +
-                    string.Join(" | ", errors.Take(5)) + (errors.Any(e => e.StartsWith("CS0542")) ? " | Use another file name in script_path." : ""));
-            _scriptsWritten = true;
+                    string.Join(" | ", errors.Take(5)) + (errors.Any(e => e.StartsWith("CS0542")) ? " | Use another file name in script_path." : "") +
+                    (assembly != null && errors.Any(e => e.StartsWith("CS0246") || e.StartsWith("CS0234") || e.StartsWith("CS0012"))
+                        ? $" | The script would belong to {definition}. If a type is missing that the project has, add the reference there, or give a script_path outside its folder." : ""));
+            string file = System.IO.Path.Combine(ProjectRoot, scriptPath);
+            if (!_beforeWriting.ContainsKey(file)) _beforeWriting[file] = TextOrNull(file);
+        }
+
+        private static string TextOrNull(string file) => System.IO.File.Exists(file) ? System.IO.File.ReadAllText(file) : null;
+
+        /// <summary>
+        /// The assembly of the assembly definition that a script at this path belongs to. It can
+        /// use only what is referenced there. Null when there is no definition, or nothing compiled for it yet.
+        /// </summary>
+        private static UnityEditor.Compilation.Assembly CustomAssemblyOf(string scriptPath, out string definition)
+        {
+            definition = UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromScriptPath(scriptPath);
+            if (string.IsNullOrEmpty(definition)) return null;
+            string name = System.IO.Path.GetFileNameWithoutExtension(UnityEditor.Compilation.CompilationPipeline.GetAssemblyNameFromScriptPath(scriptPath));
+            return UnityEditor.Compilation.CompilationPipeline.GetAssemblies(UnityEditor.Compilation.AssembliesType.Editor).FirstOrDefault(a => a.name == name);
         }
 
         private static readonly Dictionary<string, Color> UnityColors = typeof(Color)
             .GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
-            .Where(c => c.PropertyType == typeof(Color) && new[] { "red", "green", "blue", "white", "black", "yellow", "cyan", "magenta", "gray", "grey", "clear" }.Contains(c.Name))
-            .ToDictionary(c => c.Name, c => (Color)c.GetValue(null), StringComparer.OrdinalIgnoreCase);
+            .Where(c => c.PropertyType == typeof(Color))
+            .GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(c => c.Key, c => (Color)c.First().GetValue(null), StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>The names every Unity version has, so that generated code works in all of them. Unity 6 has many more.</summary>
+        private static readonly string[] PlainColors = { "red", "green", "blue", "white", "black", "yellow", "cyan", "magenta", "gray", "clear" };
 
         /// <summary>A color of UnityEngine.Color ("green"), an HTML one ("orange", "#FF8000"), or "r,g,b".</summary>
         public static Color ParseNamedColor(string text)
@@ -254,7 +277,7 @@ namespace UnityMcpPro
 
         /// <summary>The color as C#: Color.green, or new Color(1f, 0.5f, 0f, 1f).</summary>
         public static string ColorCode(Color color)
-            => UnityColors.Where(c => c.Value.Equals(color)).Select(c => "Color." + c.Key).FirstOrDefault()
+            => PlainColors.Where(name => UnityColors[name].Equals(color)).Select(name => "Color." + name).FirstOrDefault()
                 ?? $"new Color({FloatCode(color.r)}, {FloatCode(color.g)}, {FloatCode(color.b)}, {FloatCode(color.a)})";
 
         public static string FloatCode(float value) => value.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "f";
@@ -279,24 +302,41 @@ namespace UnityMcpPro
         /// <summary>An editor script in a folder for the game works in the editor and then stops the build.</summary>
         protected static void WarnOutsideEditorFolder(Dictionary<string, object> result, string scriptPath)
         {
-            if (("/" + System.IO.Path.GetDirectoryName(scriptPath).Replace('\\', '/') + "/").Contains("/Editor/")) return;
             string definition = UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromScriptPath(scriptPath);
-            if (!string.IsNullOrEmpty(definition) && System.Text.RegularExpressions.Regex.IsMatch(System.IO.File.ReadAllText(definition),
-                @"""includePlatforms""\s*:\s*\[\s*""Editor""\s*\]")) return;
+            if (!string.IsNullOrEmpty(definition))
+            {
+                // Below an assembly definition the folder's name means nothing.
+                if (!IsEditorOnly(System.IO.File.ReadAllText(definition)))
+                    result["warning"] = $"{scriptPath} belongs to {definition}, which is part of the game, also in a folder named Editor. It works in the editor, but building the game will fail. " +
+                        "Put it in a folder with an assembly definition of its own that has only the Editor platform.";
+                return;
+            }
+            if (("/" + System.IO.Path.GetDirectoryName(scriptPath).Replace('\\', '/') + "/").Contains("/Editor/")) return;
             result["warning"] = $"{scriptPath} is not in a folder named Editor. It works in the editor, but building the game will fail. Move it into an Editor folder.";
         }
 
-        /// <summary>False for errors that can come from how the check is made and not from the code.</summary>
-        public static bool IsOwnError(int code, bool typesAreComplete)
+        /// <summary>Whether this text of an assembly definition keeps the assembly out of the game.</summary>
+        public static bool IsEditorOnly(string definition)
+            => System.Text.RegularExpressions.Regex.IsMatch(definition, @"""includePlatforms""\s*:\s*\[\s*""Editor""\s*\]") ||
+               System.Text.RegularExpressions.Regex.IsMatch(definition, @"""defineConstraints""\s*:\s*\[[^\]]*""(UNITY_EDITOR|UNITY_INCLUDE_TESTS)""");
+
+        /// <summary>
+        /// False for errors that can come from how the check is made and not from the code. With
+        /// `ownReferences` the check used the references of the script's assembly, so one that is missing is an error.
+        /// </summary>
+        public static bool IsOwnError(int code, bool typesAreComplete, bool ownReferences = false)
         {
             // A member with the name of its class, a name used twice, and the syntax errors need no other type.
             if (code == 542 || code == 100 || code == 101 || code == 102 || code == 111 || code == 128 || (code >= 1001 && code <= 1056)) return true;
             // Assemblies that Unity would not pass to this script: missing, in two versions, or with the same type.
-            return typesAreComplete && code != 6 && code != 9 && code != 12 && code != 433 && code != 518 && code != 1701 && code != 1703 && code != 1704;
+            return typesAreComplete && code != 6 && code != 9 && (code != 12 || ownReferences) && code != 433 && code != 518 && code != 1701 && code != 1703 && code != 1704;
         }
 
-        /// <summary>Goes back to false when Unity loads the compiled scripts.</summary>
-        private static bool _scriptsWritten;
+        /// <summary>
+        /// The text of each checked script's file before the command (null: no file). Another text there now has
+        /// not been compiled. Emptied when Unity loads the compiled scripts.
+        /// </summary>
+        private static readonly Dictionary<string, string> _beforeWriting = new Dictionary<string, string>();
 
         /// <summary>Type names of generated scripts and the files of that command. Emptied when Unity loads the compiled scripts.</summary>
         private static readonly Dictionary<string, HashSet<string>> _written = new Dictionary<string, HashSet<string>>();

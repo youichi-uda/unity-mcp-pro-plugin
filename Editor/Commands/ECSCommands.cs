@@ -135,7 +135,7 @@ namespace UnityMcpPro
             sb.AppendLine();
 
             if (!string.IsNullOrEmpty(updateGroup))
-                sb.AppendLine($"[UpdateInGroup(typeof({updateGroup}))]");
+                sb.AppendLine($"[UpdateInGroup(typeof({ResolveGroup(updateGroup, Type.GetType("Unity.Entities.ComponentSystemGroup, Unity.Entities"))}))]");
 
             if (systemType == "ISystem")
             {
@@ -197,6 +197,7 @@ namespace UnityMcpPro
                 sb.AppendLine("}");
             }
 
+            RefuseTakenTypeNames(new[] { name }, scriptPath);
             // Entities completes a system with a code generator, which the check does not run.
             WriteScriptFile(p, scriptPath, sb.ToString(), false);
 
@@ -292,6 +293,7 @@ namespace UnityMcpPro
             sb.AppendLine("    }");
             sb.AppendLine("}");
 
+            RefuseTakenTypeNames(new[] { name }, scriptPath);
             WriteScriptFile(p, scriptPath, sb.ToString());
 
             return new Dictionary<string, object>
@@ -397,6 +399,19 @@ namespace UnityMcpPro
             }
 
             var interfaceType = Type.GetType("Unity.Entities.IComponentData, Unity.Entities");
+            var named = TypesNamed(name);
+            var fitting = named.Where(t => t.IsValueType && !t.IsGenericTypeDefinition && interfaceType.IsAssignableFrom(t)).ToList();
+            if (fitting.Count == 1) return "global::" + fitting[0].FullName.Replace('+', '.');
+            if (fitting.Count > 1)
+                throw new ArgumentException($"'{name}' is the name of {fitting.Count} components. Give the full name: " +
+                    string.Join(", ", fitting.Take(5).Select(t => t.FullName.Replace('+', '.'))));
+            throw new ArgumentException(named.Count > 0
+                ? $"'{named[0].FullName}' is not a struct with IComponentData, so SystemAPI.Query can't read it with RefRW or RefRO; nothing was written"
+                : $"Component '{name}' not found in the compiled project; nothing was written. Create it (and wait for compilation) first.");
+        }
+
+        private static List<Type> TypesNamed(string name)
+        {
             var named = new List<Type>();
             foreach (var assembly in AssemblyCompat.GetAssemblies())
             {
@@ -406,15 +421,18 @@ namespace UnityMcpPro
                 named.AddRange(types.Where(t => (t.Name == name || t.FullName.Replace('+', '.') == name) &&
                     (t.IsVisible || assembly.GetName().Name.StartsWith("Assembly-CSharp"))));
             }
+            return named;
+        }
 
-            var fitting = named.Where(t => t.IsValueType && !t.IsGenericTypeDefinition && interfaceType.IsAssignableFrom(t)).ToList();
-            if (fitting.Count == 1) return "global::" + fitting[0].FullName.Replace('+', '.');
-            if (fitting.Count > 1)
-                throw new ArgumentException($"'{name}' is the name of {fitting.Count} components. Give the full name: " +
-                    string.Join(", ", fitting.Take(5).Select(t => t.FullName.Replace('+', '.'))));
-            throw new ArgumentException(named.Count > 0
-                ? $"'{named[0].FullName}' is not a struct with IComponentData, so SystemAPI.Query can't read it with RefRW or RefRO; nothing was written"
-                : $"Component '{name}' not found in the compiled project; nothing was written. Create it (and wait for compilation) first.");
+        /// <summary>The full name of a system group. The check of the finished script leaves out types it does not know, so a wrong one is found here.</summary>
+        public static string ResolveGroup(string name, Type groupType)
+        {
+            name = name.Trim().Replace("global::", "");
+            var groups = TypesNamed(name).Where(t => groupType.IsAssignableFrom(t) && !t.IsGenericTypeDefinition).ToList();
+            if (groups.Count == 1) return "global::" + groups[0].FullName.Replace('+', '.');
+            throw new ArgumentException(groups.Count == 0
+                ? $"There is no system group '{name}' in the compiled project; nothing was written. Unity's own are InitializationSystemGroup, SimulationSystemGroup and PresentationSystemGroup."
+                : $"'{name}' is the name of {groups.Count} system groups; nothing was written. Give the full name: {string.Join(", ", groups.Take(5).Select(t => t.FullName.Replace('+', '.')))}");
         }
 
         /// <summary>One foreach for each query, so a query doesn't wait for entities of another one.</summary>
@@ -474,7 +492,7 @@ namespace UnityMcpPro
                 scriptPath = "Assets/" + scriptPath;
 
             RefuseOverwrite(p, scriptPath, content);
-            RefuseUncompilable(typesAreKnown, content);
+            RefuseUncompilableAt(scriptPath, typesAreKnown, content);
             string fullPath = Path.Combine(ProjectRoot, scriptPath);
             string dir = Path.GetDirectoryName(fullPath);
             if (!Directory.Exists(dir))

@@ -11,13 +11,17 @@ A second pass over the same problem as 1.5.3: tools that answered "success" but 
 
 ### Fixed: scripts that stop your project from compiling
 - Tools that generate scripts now compile the script before they write it. If it has an error of its own, nothing is written and you get the compiler message. This covers names such as `TakeDamage.cs` with a `TakeDamage` method inside, window titles such as `2D Tool`, and labels with quotes.
-- `create_custom_inspector` lists the fields that Unity really saves. `create_editor_window` draws `enum_field`, and `create_scriptable_wizard` writes default values that fit the type.
+- Below an assembly definition that check uses the references of that assembly. Before, a script without a needed reference (the Input System, or the engine with **No Engine References**) was written anyway.
+- The character, FPS, TPS and platformer controllers, `create_network_behaviour` and the ECS system and authoring tools refuse a class name that the project already has.
+- `create_custom_inspector` lists the fields that Unity really saves, those behind `[field: SerializeField]` properties too, and refuses a list of lists. `create_editor_window` draws `enum_field`, and `create_scriptable_wizard` writes default values that fit the type. `create_property_drawer` with `multi_line` shows only the `fields` you ask for.
+- Editor scripts below an assembly definition of the game give a warning, also in a folder named Editor: they stop the build.
 - On systems that write numbers as `0,5`, tools read `0.025` as something else and generated code that did not compile.
 
 ### Fixed: generated gameplay scripts
 - AI agent: walls block its view, and it no longer skips waypoints while its path is being calculated.
 - Platformer: turning around keeps the scale of the character, and its own collider no longer counts as ground.
 - Spawner and object pool: destroyed objects no longer count as active. The interaction script finds 2D colliders too.
+- `create_waypoint_system` accepts all color names of your Unity version.
 
 ### Fixed: the scene
 - `add_gameobject` made an empty object for a type it did not know. It now makes `Point Light`, `Spot Light`, `Directional Light` and objects with a component such as `Camera`, and refuses the rest.
@@ -28,7 +32,7 @@ A second pass over the same problem as 1.5.3: tools that answered "success" but 
 - `play_scene` and the test tools say when they saved your scene first.
 
 ### Fixed: scripts, console and UI
-- `edit_script` keeps the text encoding of the file and reports `places_changed`.
+- `edit_script` keeps the text encoding of the file and reports `places_changed` and the numbers of the search texts it did not find. An edit that changes nothing is refused.
 - `get_console_logs` finds errors that have many log lines after them. A refused MCP command no longer counts as an error of your project.
 - `click_button_by_text` and `find_ui_elements` find TextMesh Pro labels, and say when a button is not interactable or the game is not playing.
 - `execute_editor_script` returns what is in a list or dictionary instead of the name of its type, and compiler messages are in English on every system (on a Japanese Windows they were unreadable).
@@ -36,11 +40,12 @@ A second pass over the same problem as 1.5.3: tools that answered "success" but 
 - Watches and test results survive the script reload when Play Mode starts. A single axis such as `position.y` can be watched.
 
 ### Fixed: project, build and packages
-- `set_build_scenes` refuses scenes that do not exist and lists each one once. Build targets are names; a number is refused.
-- `import_unitypackage` refuses damaged packages and names the files it replaced.
+- `set_build_scenes` refuses scenes that do not exist and lists each one once. Build targets are names; a number, or two names in one text, is refused.
+- `import_unitypackage` refuses damaged packages and names the files and import settings it replaces. Its answer says that the import has started, because Unity finishes it later.
 - `search_in_files` accepts extensions with or without a dot, and says which files it could not read.
 - Texture, draw call, mesh and unused asset checks found too little or named the wrong things. Profiler tools report batches, and deep profiling is switched off again after a recording.
-- Addressables: new groups are included in the build. Localization: `create_string_table` makes one table for each locale.
+- Addressables: new groups are included in the build, and `analyze_addressables` finds what is packed into several bundles. Localization: `create_string_table` makes one table for each locale.
+- `get_network_info` no longer takes your own `NetworkManager` class for Netcode. `add_xr_interactable` warns when a socket has only solid colliders.
 - Visual Scripting: `node_id` can be used in `connect_script_nodes`.
 
 ### Fixed: materials, lighting and what you see
@@ -57,7 +62,7 @@ A second pass over the same problem as 1.5.3: tools that answered "success" but 
 - `create_sprite_atlas` names sources that do not exist. `setup_ik` and `add_rig_constraint` add the rig to the Rig Builder. Volume tools warn when Post Processing is off on the camera.
 
 ### Changed: some calls that used to go through now return an error
-- `add_gameobject` with an unknown type, `batch_set_static` with an unknown flag, build scenes that do not exist, and scripts that would not compile.
+- `add_gameobject` with an unknown type, `batch_set_static` with an unknown flag, build scenes that do not exist, and scripts that would not compile, or whose class name is taken.
 - `create_string_table` for a table that exists. `create_network_behaviour` with a `string` variable, which Netcode can't send; use `FixedString64Bytes`.
 - `move_gameobject` for parts of a prefab instance, `click_button_by_text` for a button that is inactive or cannot be pressed, and `play_scene` while scripts have compile errors.
 - Unknown shader types, UI element types, alignments and constraints. They were ignored, or something else was made.
