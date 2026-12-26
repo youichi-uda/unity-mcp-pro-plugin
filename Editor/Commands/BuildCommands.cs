@@ -51,24 +51,47 @@ namespace UnityMcpPro
             if (scenePaths == null || scenePaths.Length == 0)
                 throw new ArgumentException("scenes is required");
 
-            var newScenes = scenePaths.Select(s => new EditorBuildSettingsScene(s, true)).ToArray();
+            var paths = scenePaths.Select(ScenePathOf).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var missing = paths.Where(s => AssetDatabase.LoadAssetAtPath<SceneAsset>(s) == null).ToList();
+            if (missing.Count > 0)
+                throw new ArgumentException($"Scene not found: {string.Join(", ", missing)}. The build settings were not changed.");
 
-            if (append)
+            var before = EditorBuildSettings.scenes;
+            var scenes = append ? before.ToList() : new List<EditorBuildSettingsScene>();
+            foreach (var path in paths)
             {
-                var existing = EditorBuildSettings.scenes.ToList();
-                existing.AddRange(newScenes);
-                EditorBuildSettings.scenes = existing.ToArray();
+                // In the list twice, the scene would be built twice.
+                var there = scenes.FirstOrDefault(s => s.path.Equals(path, StringComparison.OrdinalIgnoreCase));
+                if (there != null) there.enabled = true;
+                else scenes.Add(new EditorBuildSettingsScene(path, true));
             }
-            else
-            {
-                EditorBuildSettings.scenes = newScenes;
-            }
+            EditorBuildSettings.scenes = scenes.ToArray();
 
-            return new Dictionary<string, object>
+            var result = new Dictionary<string, object>
             {
                 { "success", true },
-                { "sceneCount", EditorBuildSettings.scenes.Length }
+                { "sceneCount", scenes.Count },
+                { "scenes", scenes.Select(s => s.path).ToList() }
             };
+            var removed = before.Select(s => s.path).Where(old => !scenes.Any(s => s.path == old)).ToList();
+            if (removed.Count > 0) result["removed"] = removed;
+            return result;
+        }
+
+        private static string ScenePathOf(string path)
+        {
+            path = path.Trim().Replace('\\', '/');
+            if (!path.StartsWith("Assets/") && !path.StartsWith("Packages/")) path = "Assets/" + path.TrimStart('/');
+            return path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase) ? path : path + ".unity";
+        }
+
+        /// <summary>By name only: "7" would be taken as the number of a platform.</summary>
+        private static BuildTargetGroup ReadTargetGroup(Dictionary<string, object> p)
+        {
+            string name = GetStringParam(p, "target_group");
+            if (string.IsNullOrEmpty(name)) return EditorUserBuildSettings.selectedBuildTargetGroup;
+            if (!int.TryParse(name, out _) && Enum.TryParse<BuildTargetGroup>(name, true, out var group) && group != BuildTargetGroup.Unknown) return group;
+            throw new ArgumentException($"Unknown target_group: {name}. Use Standalone, Android, iOS, WebGL, ... (the group, not the build target)");
         }
 
         private static object BuildPlayer(Dictionary<string, object> p)
@@ -84,7 +107,7 @@ namespace UnityMcpPro
             BuildTarget target = EditorUserBuildSettings.activeBuildTarget;
             if (!string.IsNullOrEmpty(targetStr))
             {
-                if (Enum.TryParse<BuildTarget>(targetStr, true, out var parsed))
+                if (!int.TryParse(targetStr, out _) && Enum.TryParse<BuildTarget>(targetStr, true, out var parsed))
                     target = parsed;
                 else
                     throw new ArgumentException($"Unknown build target: {targetStr}");
@@ -138,16 +161,7 @@ namespace UnityMcpPro
 
         private static object GetScriptingDefines(Dictionary<string, object> p)
         {
-            string groupStr = GetStringParam(p, "target_group");
-            BuildTargetGroup group = EditorUserBuildSettings.selectedBuildTargetGroup;
-
-            if (!string.IsNullOrEmpty(groupStr))
-            {
-                if (Enum.TryParse<BuildTargetGroup>(groupStr, true, out var parsed))
-                    group = parsed;
-                else
-                    throw new ArgumentException($"Unknown target_group: {groupStr}");
-            }
+            BuildTargetGroup group = ReadTargetGroup(p);
 
             string defines = PlayerSettings.GetScriptingDefineSymbols(NamedBuildTarget.FromBuildTargetGroup(group));
 
@@ -162,25 +176,17 @@ namespace UnityMcpPro
         {
             ThrowIfPlaying("set_scripting_defines");
             var defines = GetStringListParam(p, "defines");
-            string groupStr = GetStringParam(p, "target_group");
             bool append = GetBoolParam(p, "append");
 
             if (defines == null)
                 throw new ArgumentException("defines is required");
 
-            BuildTargetGroup group = EditorUserBuildSettings.selectedBuildTargetGroup;
-            if (!string.IsNullOrEmpty(groupStr))
-            {
-                if (Enum.TryParse<BuildTargetGroup>(groupStr, true, out var parsed))
-                    group = parsed;
-                else
-                    throw new ArgumentException($"Unknown target_group: {groupStr}");
-            }
+            BuildTargetGroup group = ReadTargetGroup(p);
+            string existing = PlayerSettings.GetScriptingDefineSymbols(NamedBuildTarget.FromBuildTargetGroup(group));
 
             string result;
             if (append)
             {
-                string existing = PlayerSettings.GetScriptingDefineSymbols(NamedBuildTarget.FromBuildTargetGroup(group));
                 var allDefines = existing.Split(';')
                     .Where(s => !string.IsNullOrEmpty(s))
                     .Concat(defines)
@@ -199,7 +205,8 @@ namespace UnityMcpPro
             {
                 { "success", true },
                 { "targetGroup", group.ToString() },
-                { "defines", result }
+                { "defines", result },
+                { "previous", existing }
             };
         }
     }
