@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Reflection;
 using UnityEngine;
 
@@ -14,7 +15,9 @@ namespace UnityMcpPro
         public static Vector3 ParseVector3(string value)
         {
             var nums = ExtractNumbers(value);
-            if (nums.Length < 3)
+            if (nums.Length == 4)
+                throw new ArgumentException($"Cannot parse Vector3 from '{value}': it has 4 numbers. Give 3 (a rotation as Euler angles in degrees).");
+            if (nums.Length != 3)
                 throw new ArgumentException($"Cannot parse Vector3 from '{value}'. Expected 3 numbers.");
             return new Vector3(nums[0], nums[1], nums[2]);
         }
@@ -22,7 +25,8 @@ namespace UnityMcpPro
         public static Vector2 ParseVector2(string value)
         {
             var nums = ExtractNumbers(value);
-            if (nums.Length < 2)
+            // A z of 0 is how a 2D position is often written.
+            if (nums.Length < 2 || nums.Length > 3 || (nums.Length == 3 && nums[2] != 0f))
                 throw new ArgumentException($"Cannot parse Vector2 from '{value}'. Expected 2 numbers.");
             return new Vector2(nums[0], nums[1]);
         }
@@ -30,7 +34,7 @@ namespace UnityMcpPro
         public static Vector4 ParseVector4(string value)
         {
             var nums = ExtractNumbers(value);
-            if (nums.Length < 4)
+            if (nums.Length != 4)
                 throw new ArgumentException($"Cannot parse Vector4 from '{value}'. Expected 4 numbers.");
             return new Vector4(nums[0], nums[1], nums[2], nums[3]);
         }
@@ -51,9 +55,14 @@ namespace UnityMcpPro
             }
 
             var nums = ExtractNumbers(value);
-            if (nums.Length >= 4)
+            // 1 is full brightness. Above it is HDR, but 255,0,0 is a color picker's red.
+            if (nums.Length >= 3 && nums.Max() > 20f && nums.Max() <= 255f && value.IndexOf('.') < 0)
+                throw new ArgumentException($"'{value}' looks like a 0-255 color, but the numbers go from 0 to 1. " +
+                    $"Use \"{string.Join(",", nums.Take(3).Select(n => (n / 255f).ToString("0.###", CultureInfo.InvariantCulture)))}\" or \"#RRGGBB\". " +
+                    "If you do want an HDR color this bright, write the numbers with a decimal point (255.0).");
+            if (nums.Length == 4)
                 return new Color(nums[0], nums[1], nums[2], nums[3]);
-            if (nums.Length >= 3)
+            if (nums.Length == 3)
                 return new Color(nums[0], nums[1], nums[2], 1f);
 
             throw new ArgumentException($"Cannot parse Color from '{value}'");
