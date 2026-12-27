@@ -124,6 +124,7 @@ namespace UnityMcpPro
             {
                 var result = handler(WithoutNulls(parameters));
                 AssetRefresh.AddNote(result);
+                BaseCommand.AddUnchecked(result);
                 return result;
             }
             catch
@@ -135,6 +136,7 @@ namespace UnityMcpPro
             finally
             {
                 thread.CurrentCulture = culture;
+                BaseCommand.ForgetUnchecked();
                 BaseCommand.KeepPrefabOverrides();
             }
         }

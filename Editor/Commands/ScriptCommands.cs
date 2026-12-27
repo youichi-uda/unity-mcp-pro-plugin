@@ -75,12 +75,14 @@ namespace UnityMcpPro
                 throw new ArgumentException($"Script file not found: {path}");
 
             string content = ReadText(fullPath, out var encoding);
+            int lines = 1;
+            for (int at = content.IndexOf('\n'); at >= 0; at = content.IndexOf('\n', at + 1)) lines++;
 
             var result = new Dictionary<string, object>
             {
                 { "path", path },
                 { "content", content },
-                { "lines", content.Split('\n').Length }
+                { "lines", lines }
             };
             if (!IsUnicode(encoding))
                 result["warning"] = $"This file is not UTF-8. It was read as {encoding.WebName}, so letters outside English may look wrong. edit_script keeps them as they are.";
@@ -110,7 +112,12 @@ namespace UnityMcpPro
                     // Without its mark a UTF-16 file is not recognized; a code page has none.
                     if (mark.Length > 0 ? !bytes.Take(mark.Length).SequenceEqual(mark) : encoding is UnicodeEncoding) continue;
                     string text = encoding.GetString(bytes, mark.Length, bytes.Length - mark.Length);
-                    if (mark.Concat(encoding.GetBytes(text)).SequenceEqual(bytes)) return text;
+                    // A plain loop, because this is done for every byte of the file.
+                    byte[] back = encoding.GetBytes(text);
+                    int same = 0;
+                    if (back.Length == bytes.Length - mark.Length)
+                        while (same < back.Length && back[same] == bytes[mark.Length + same]) same++;
+                    if (same == bytes.Length - mark.Length) return text;
                 }
                 catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException) { }
             }

@@ -127,6 +127,7 @@ namespace UnityMcpPro
             else if (path.Contains(":") || (path.StartsWith("/") && path.Trim('/').Contains("/") && System.IO.Directory.Exists("/" + path.TrimStart('/').Split('/')[0])))
                 throw Refuse("outside the project");
             path = path.TrimStart('/');
+            while (path.StartsWith("./")) path = path.Substring(2).TrimStart('/');
             if (!path.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) && !path.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase)) path = "Assets/" + path;
 
             // Where it really is, without any "..".
@@ -139,6 +140,8 @@ namespace UnityMcpPro
                 throw Refuse("not in a package whose files are in the Packages folder of this project");
             if (parts.Any(part => part.StartsWith(".") || part.EndsWith("~")))
                 throw Refuse("in a place that Unity ignores, because a name in it starts with a dot or ends with ~");
+            if (extension == ".cs" && path.StartsWith("Assets/StreamingAssets/", StringComparison.OrdinalIgnoreCase))
+                throw Refuse("in StreamingAssets, where Unity does not compile scripts");
             return path.EndsWith(extension) ? path : path + extension;
         }
 
@@ -200,11 +203,10 @@ namespace UnityMcpPro
         protected static bool Declares(string code, string typeName)
             => System.Text.RegularExpressions.Regex.IsMatch(code, $@"\b(class|struct|interface|enum)\s+{typeName}\b");
 
+        /// <summary>In no namespace and in no other type: every brace before it is closed again.</summary>
         private static bool DeclaresOutsideNamespaces(string code, string typeName)
-        {
-            var found = System.Text.RegularExpressions.Regex.Match(code, $@"\b(class|struct|interface|enum)\s+{typeName}\b");
-            return found.Success && !System.Text.RegularExpressions.Regex.IsMatch(code.Substring(0, found.Index), @"\bnamespace\s");
-        }
+            => System.Text.RegularExpressions.Regex.Matches(code, $@"\b(class|struct|interface|enum)\s+{typeName}\b").Cast<System.Text.RegularExpressions.Match>()
+                .Any(found => code.Take(found.Index).Count(c => c == '{') == code.Take(found.Index).Count(c => c == '}'));
 
         /// <summary>
         /// Call before writing a script. A second type with the same name in the project stops
@@ -263,13 +265,30 @@ namespace UnityMcpPro
             if (errors == null || errors.Count == 0) return;
 
             var waiting = WaitingTypes(scriptPath, codes);
-            errors = errors.Where(e => IsOwnError(e, codes, waiting, assembly != null, isComplete) && !IsInternalOf(scriptPath, e)).ToList();
+            errors = errors.Where(e => !IsInternalOf(scriptPath, e)).ToList();
+            // Let through only because Unity still has scripts to compile, or because a type is in an assembly that is not loaded.
+            _unchecked.AddRange(errors.Where(e => !IsOwnError(e, codes, waiting, assembly != null, isComplete) &&
+                (IsOwnError(e, codes, new string[0], assembly != null, isComplete) || e.StartsWith("CS0012"))));
+            errors = errors.Where(e => IsOwnError(e, codes, waiting, assembly != null, isComplete)).ToList();
             if (errors.Count > 0)
                 throw new ArgumentException("The script made from these arguments would not compile, and that would stop every script in the project; nothing was written. " +
                     string.Join(" | ", errors.Take(5)) + (errors.Any(e => e.StartsWith("CS0542")) ? " | Use another file name in script_path." : "") +
                     (assembly != null && errors.Any(e => e.StartsWith("CS0246") || e.StartsWith("CS0234") || e.StartsWith("CS0012"))
                         ? $" | The script would belong to {definition}. If a type is missing that the project has, add the reference there, or give a script_path outside its folder." : ""));
         }
+
+        private static readonly List<string> _unchecked = new List<string>();
+
+        /// <summary>Says in the answer of a command what the check of its script could not decide.</summary>
+        internal static void AddUnchecked(object result)
+        {
+            if (_unchecked.Count == 0 || !(result is Dictionary<string, object> answer)) return;
+            string text = "Part of the script could not be checked, because it uses types that Unity has not compiled or loaded yet. " +
+                "Wait until Unity has compiled, then look for errors with get_compilation_errors. Not checked: " + string.Join(" | ", _unchecked.Distinct().Take(5));
+            answer["warning"] = answer.TryGetValue("warning", out var other) && other != null ? $"{other} {text}" : text;
+        }
+
+        internal static void ForgetUnchecked() => _unchecked.Clear();
 
         /// <summary>The check compiles the script as an assembly of its own, which can't see the internal types of the one it will be in.</summary>
         private static bool IsInternalOf(string scriptPath, string error)
@@ -323,8 +342,15 @@ namespace UnityMcpPro
                 if (other == null || own == null) return false;
                 if (other == own) return true;
                 if (!string.IsNullOrEmpty(definition)) return assembly == null || references.Contains(other);
-                return !other.StartsWith("Assembly-CSharp") || ((IsEditor(own) || !IsEditor(other)) && (!IsFirst(own) || IsFirst(other)));
+                return !other.StartsWith("Assembly-CSharp") ? IsAutoReferenced(path) : ((IsEditor(own) || !IsEditor(other)) && (!IsFirst(own) || IsFirst(other)));
             };
+        }
+
+        /// <summary>Scripts without an assembly definition can't use one that has Auto Referenced switched off.</summary>
+        private static bool IsAutoReferenced(string scriptPath)
+        {
+            var definition = AssetDatabase.LoadAssetAtPath<TextAsset>(UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromScriptPath(scriptPath) ?? "");
+            return definition == null || !System.Text.RegularExpressions.Regex.IsMatch(definition.text, @"""autoReferenced""\s*:\s*false");
         }
 
         /// <summary>
@@ -414,7 +440,7 @@ namespace UnityMcpPro
             if (code == 542 || code == 100 || code == 101 || code == 102 || code == 111 || code == 128 || (code >= 1001 && code <= 1056)) return true;
             // Assemblies that Unity would not pass to this script: missing, in two versions, or with the same type.
             if (code == 6 || code == 9 || (code == 12 && !ownReferences) || code == 433 || code == 518 || code == 1701 || code == 1703 || code == 1704) return false;
-            bool isMissing = code == 246 || code == 234 || code == 103;
+            bool isMissing = code == 246 || code == 234 || code == 103 || code == 400;
             if (!isComplete && !isMissing && code != 12 && code != 122) return false;
             if (code == 12) return true;
             // A name that is missing is explained only by a script that declares it, other errors by any type that may have changed.

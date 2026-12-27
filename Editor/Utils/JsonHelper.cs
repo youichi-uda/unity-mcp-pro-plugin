@@ -382,8 +382,14 @@ namespace UnityMcpPro
 
         private static void AppendEscapedString(StringBuilder sb, string s)
         {
-            foreach (char c in s)
+            // Whole pieces at once: an answer can have millions of characters, and the editor waits for it.
+            int start = 0;
+            for (int i = 0; i < s.Length; i++)
             {
+                char c = s[i];
+                if (c >= ' ' && c != '"' && c != '\\') continue;
+                sb.Append(s, start, i - start);
+                start = i + 1;
                 switch (c)
                 {
                     case '"': sb.Append("\\\""); break;
@@ -393,14 +399,10 @@ namespace UnityMcpPro
                     case '\n': sb.Append("\\n"); break;
                     case '\r': sb.Append("\\r"); break;
                     case '\t': sb.Append("\\t"); break;
-                    default:
-                        if (c < ' ')
-                            sb.AppendFormat("\\u{0:X4}", (int)c);
-                        else
-                            sb.Append(c);
-                        break;
+                    default: sb.AppendFormat("\\u{0:X4}", (int)c); break;
                 }
             }
+            sb.Append(s, start, s.Length - start);
         }
     }
 }

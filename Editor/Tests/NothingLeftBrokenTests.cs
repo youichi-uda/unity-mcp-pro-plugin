@@ -36,6 +36,17 @@ namespace UnityMcpPro.Tests
             public static void SystemCode(string path, string code) => RefuseUncompilableAt(path, false, code);
         }
 
+        private static void Forget() => typeof(BaseCommand).GetMethod("ForgetUnchecked", Any)?.Invoke(null, null);
+
+        /// <summary>The warning that the answer of the command gets.</summary>
+        private static string Warning()
+        {
+            var answer = new Dictionary<string, object> { { "warning", "First." } };
+            typeof(BaseCommand).GetMethod("AddUnchecked", Any)?.Invoke(null, new object[] { answer });
+            Forget();
+            return (string)answer["warning"];
+        }
+
         private static HashSet<string> Waiting => (HashSet<string>)typeof(AssetRefresh).GetField("_notCompiled", Any).GetValue(null);
 
         /// <summary>A path in the folder of the assembly definition of these tests.</summary>
@@ -49,6 +60,7 @@ namespace UnityMcpPro.Tests
         {
             if (RuntimeCommands.FindCompileErrors(new[] { "class A { }" }) == null) Assert.Ignore("No compiler was found in this editor");
             _before = new HashSet<string>(Waiting);
+            Forget();
             Directory.CreateDirectory(Ignored);
         }
 
@@ -74,7 +86,10 @@ namespace UnityMcpPro.Tests
         {
             Waiting.Add(Write("McpWaits.cs", "public class McpWaits { }"));
             Assert.Throws<ArgumentException>(() => Check.Code(Game, Uses("McpMissing")));
+            Assert.DoesNotThrow(() => Check.Code(Game, Uses("System.String")));
+            Assert.AreEqual("First.", Warning());
             Assert.DoesNotThrow(() => Check.Code(Game, Uses("McpWaits")));
+            StringAssert.IsMatch("First.*could not be checked.*CS0246.*McpWaits", Warning());
             Assert.DoesNotThrow(() => Check.Code(Game, Uses("System.Collections.Generic.List<McpWaits>")));
         }
 
@@ -115,7 +130,9 @@ namespace UnityMcpPro.Tests
         [Test]
         public void ScriptThatWasJustWritten_TakesItsNames()
         {
-            AssetRefresh.Scripts(Write("Other.cs", "public class McpJustWritten { }"), Write("Spaced.cs", "namespace Game { public class McpSpaced { } }"));
+            AssetRefresh.Scripts(Write("Other.cs", "public class McpJustWritten { }"), Write("Spaced.cs", "namespace Game { public class McpSpaced { } } public class McpAfterIt { class McpInside { } }"));
+            Assert.Throws<InvalidOperationException>(() => Check.Names(Game, "McpAfterIt"));
+            Assert.DoesNotThrow(() => Check.Names(Game, "McpInside"));
             Assert.Throws<InvalidOperationException>(() => Check.Names(Game, "McpJustWritten"));
             Assert.DoesNotThrow(() => Check.Names(Game, "McpSpaced"));
         }
@@ -124,6 +141,8 @@ namespace UnityMcpPro.Tests
         [TestCase("../Foo")]
         [TestCase("Assets/Tools~/Editor/Foo")]
         [TestCase("Assets/.hidden/Foo")]
+        [TestCase("Assets/StreamingAssets/Foo")]
+        [TestCase("./Assets/../Foo")]
         public void PathThatUnityDoesNotLoad_IsRefused(string path) => Assert.Throws<ArgumentException>(() => BaseCommand.AssetPathOf(path, ".cs"));
 
         [Test]
@@ -133,7 +152,17 @@ namespace UnityMcpPro.Tests
             string first = Path.GetFileName(Directory.GetDirectories(Path.GetPathRoot(Path.GetFullPath("/"))).First());
             Assert.Throws<ArgumentException>(() => BaseCommand.AssetPathOf($"/{first}/OtherGame/Assets/Tool.cs", ".cs"));
             Assert.AreEqual("Assets/Tool.cs", BaseCommand.AssetPathOf("Assets/Sub/../Tool.cs", ".cs"));
+            Assert.AreEqual("Assets/Sub/Tool.cs", BaseCommand.AssetPathOf("./Assets/./Sub/Tool", ".cs"));
+            Assert.AreEqual("Assets/StreamingAssets/Data.asset", BaseCommand.AssetPathOf("StreamingAssets/Data", ".asset"));
             Assert.AreEqual("Assets/Sub/Tool.cs", BaseCommand.AssetPathOf("/assets//Sub/Tool", ".cs"));
+        }
+
+        [Test]
+        public void AssemblyWithoutAutoReferenced_CannotBeUsedFromOutside()
+        {
+            // The definition of these tests has it switched off, the one of the plugin has it on.
+            var usable = (Func<string, bool>)typeof(BaseCommand).GetMethod("UsableFrom", Any).Invoke(null, new object[] { "Assets/Editor/McpGenerated.cs" });
+            Assert.IsFalse(usable(BelowDefinition));
         }
 
         [Test]
@@ -165,6 +194,17 @@ namespace UnityMcpPro.Tests
             CollectionAssert.AreEquivalent(new[] { "count", "rows" }, value.Keys);
         }
 
+        private static void ImportBinary(UnityEngine.Object asset, string file)
+        {
+            UnityEditorInternal.InternalEditorUtility.SaveToSerializedFileAndForget(new[] { asset }, file, false);
+            var binary = File.ReadAllBytes(file);
+            AssetDatabase.ImportAsset(file);
+            Assert.IsNotNull(AssetDatabase.LoadMainAssetAtPath(file));
+            // The import writes it as text again in a project that is set to that.
+            File.WriteAllBytes(file, binary);
+            StringAssert.DoesNotStartWith("%YAML", File.ReadAllText(file));
+        }
+
         [Test]
         public void AssetsNamedInABinaryFile_AreFound()
         {
@@ -174,11 +214,29 @@ namespace UnityMcpPro.Tests
             named.SetOverrideTag("Note", guid);
             try
             {
-                UnityEditorInternal.InternalEditorUtility.SaveToSerializedFileAndForget(new UnityEngine.Object[] { named }, file, false);
-                StringAssert.DoesNotStartWith("%YAML", File.ReadAllText(file));
-                AssetDatabase.ImportAsset(file);
+                ImportBinary(named, file);
                 var found = (IEnumerable<string>)typeof(AnalysisCommands).GetMethod("AssetsNamedIn", Any).Invoke(null, new object[] { Path.GetFullPath(file) });
                 CollectionAssert.Contains(found.ToList(), AssetDatabase.GUIDToAssetPath(guid));
+            }
+            finally { AssetDatabase.DeleteAsset(file); }
+        }
+
+        [Test]
+        public void ReferencesInACircle_InABinaryFile_End()
+        {
+            string file = "Assets/McpCircle.asset";
+            var circle = ScriptableObject.CreateInstance<McpCircleOfTests>();
+            var asset = AssetDatabase.LoadMainAssetAtPath(AssetDatabase.GUIDToAssetPath(AssetDatabase.FindAssets("t:MonoScript", new[] { "Assets" }).First()));
+            circle.first = new McpCircleOfTests.Link { asset = asset };
+            circle.first.next = new McpCircleOfTests.Link { asset = asset, next = circle.first };
+            try
+            {
+                ImportBinary(circle, file);
+                var loaded = AssetDatabase.LoadAssetAtPath<McpCircleOfTests>(file);
+                Assert.IsNotNull(loaded.first?.next, "The file has no circle");
+                Assert.AreSame(loaded.first, loaded.first.next.next);
+                var found = (IEnumerable<string>)typeof(AnalysisCommands).GetMethod("AssetsNamedIn", Any).Invoke(null, new object[] { Path.GetFullPath(file) });
+                Assert.That(found.Take(1000).Count(), Is.InRange(1, 999));
             }
             finally { AssetDatabase.DeleteAsset(file); }
         }
@@ -193,6 +251,8 @@ namespace UnityMcpPro.Tests
                 var trigger = new GameObject("Trigger").AddComponent<SphereCollider>();
                 trigger.transform.SetParent(socket.transform);
                 trigger.isTrigger = true;
+                Assert.IsNotNull(XRCommands.SolidSocketWarning(socket), "Nothing tells the socket about this trigger");
+                socket.AddComponent<Rigidbody>();
                 Assert.IsNull(XRCommands.SolidSocketWarning(socket));
                 trigger.enabled = false;
                 Assert.IsNotNull(XRCommands.SolidSocketWarning(socket));

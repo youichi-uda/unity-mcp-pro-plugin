@@ -171,11 +171,16 @@ namespace UnityMcpPro
                 foreach (var part in AssetDatabase.LoadAllAssetsAtPath(file).Where(part => part != null))
                 {
                     var property = new SerializedObject(part).GetIterator();
-                    while (property.Next(property.propertyType != SerializedPropertyType.String))
+                    // Objects behind [SerializeReference] can point at each other in a circle.
+                    var seen = new HashSet<long>();
+                    bool enter = true;
+                    while (property.Next(enter))
                     {
+                        enter = property.propertyType != SerializedPropertyType.String &&
+                            (property.propertyType != SerializedPropertyType.ManagedReference || seen.Add(property.managedReferenceId));
                         string named = property.propertyType == SerializedPropertyType.ObjectReference ? AssetDatabase.GetAssetPath(property.objectReferenceValue)
                             : property.propertyType == SerializedPropertyType.String && property.stringValue.Length == 32 ? AssetDatabase.GUIDToAssetPath(property.stringValue) : "";
-                        if (named != file && named.StartsWith("Assets/")) yield return named;
+                        if (named != null && named != file && named.StartsWith("Assets/")) yield return named;
                     }
                 }
                 yield break;

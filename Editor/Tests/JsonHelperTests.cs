@@ -67,6 +67,13 @@ namespace UnityMcpPro.Tests
         }
 
         [Test]
+        public void Serialize_EscapesOnlyWhatJsonNeeds()
+        {
+            Assert.AreEqual("\"\"", JsonHelper.Serialize(""));
+            Assert.AreEqual("\"a\\\"b\\\\\\n\\t\\u0001z \u3042\"", JsonHelper.Serialize("a\"b\\\n\t\u0001z \u3042"));
+        }
+
+        [Test]
         public void RoundTrip_SuccessResponse_IsValidJson()
         {
             var data = new Dictionary<string, object>

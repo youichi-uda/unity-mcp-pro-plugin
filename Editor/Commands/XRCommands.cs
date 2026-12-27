@@ -358,9 +358,13 @@ namespace UnityMcpPro
             return result;
         }
 
-        /// <summary>A socket that was there with a solid collider. Null when it has a trigger that works once the object itself is active.</summary>
+        /// <summary>
+        /// A socket that was there with a solid collider. Null when it has a trigger that works once the object itself is
+        /// active. Unity tells the object of the trigger and the one with its Rigidbody, so a trigger elsewhere does not count.
+        /// </summary>
         public static string SolidSocketWarning(GameObject go)
-            => go.GetComponentsInChildren<Collider>(true).Any(c => c.isTrigger && c.enabled && IsActiveBelow(c.transform, go.transform)) ? null
+            => go.GetComponentsInChildren<Collider>(true).Any(c => c.isTrigger && c.enabled && IsActiveBelow(c.transform, go.transform) &&
+                (c.gameObject == go || c.GetComponentInParent<Rigidbody>(true)?.gameObject == go)) ? null
                 : $"The active colliders of '{go.name}' are solid, and a socket only notices what enters a trigger, so nothing can be put into it yet. " +
                   "Turn on isTrigger of its collider with update_component, or add a trigger that is larger than the solid one with add_collider.";
 

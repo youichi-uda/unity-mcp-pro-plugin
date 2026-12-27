@@ -186,6 +186,7 @@ namespace UnityMcpPro.Tests
         [TestCase("CS1002: ; expected", true)]
         [TestCase("CS0246: The type or namespace name 'Waits' could not be found", false)]
         [TestCase("CS0246: The type or namespace name 'Other' could not be found", true)]
+        [TestCase("CS0400: The type or namespace name 'Other' could not be found in the global namespace", true)]
         [TestCase("CS0234: The type or namespace name 'InputSystem' does not exist in the namespace 'UnityEngine'", true)]
         [TestCase("CS1503: Argument 1: cannot convert from 'int' to 'string'", false)]
         [TestCase("CS0433: The type 'A' exists in both 'B' and 'C'", false)]
@@ -306,7 +307,7 @@ namespace UnityMcpPro.Tests
 
         [Test]
         public void FilesOfFolder_LeavesOutWhatHasItsOwnEntry()
-            => CollectionAssert.AreEqual(new[] { "A/F/1", "A/F/S2/3" }, AddressableCommands.FilesOfFolder("A/F", new[] { "A/F/1", "A/F/2", "A/F/S/3", "A/F/S2/3" }, new[] { "A/F", "A/F/2", "A/F/S", "A/F2" }));
+            => CollectionAssert.AreEqual(new[] { "A/F/1", "A/F/S2/3" }, AddressableCommands.FilesOfFolder("A/F", new[] { "A/F/1", "A/F/2", "A/F/S/3", "A/F/S2/3" }, new HashSet<string> { "A/F", "A/F/2", "A/F/S", "A/F2" }));
 
         [TestCase("string", true)]
         [TestCase("System.String", true)]

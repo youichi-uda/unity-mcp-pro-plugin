@@ -537,10 +537,14 @@ namespace UnityMcpPro
         }
 
         /// <summary>The files that are addressable through this folder. What has an entry of its own in it, a file or a folder, belongs to that one.</summary>
-        public static IEnumerable<string> FilesOfFolder(string folder, IEnumerable<string> files, IEnumerable<string> withEntry)
+        public static IEnumerable<string> FilesOfFolder(string folder, IEnumerable<string> files, HashSet<string> withEntry)
         {
-            var inside = withEntry.Where(entry => entry.StartsWith(folder + "/")).ToList();
-            return files.Where(file => !inside.Any(entry => file == entry || file.StartsWith(entry + "/")));
+            return files.Where(file =>
+            {
+                for (string at = file; at.Length > folder.Length; at = at.Substring(0, Math.Max(0, at.LastIndexOf('/'))))
+                    if (withEntry.Contains(at)) return false;
+                return true;
+            });
         }
 
         /// <summary>
