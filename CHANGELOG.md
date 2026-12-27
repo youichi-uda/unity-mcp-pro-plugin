@@ -2,6 +2,17 @@
 
 Unity MCP Pro editor plugin. The MCP server is distributed separately (itch.io).
 
+## [1.5.5] - 2026-12-28
+
+Two gaps in the check of generated scripts, both listed under Known limits of 1.5.4: the answer said "success", and then Unity stopped compiling every script of the project. Reproduced and fixed in live editors on Windows, Unity 2022.3.62f3 and 6000.3.31f1. The server is the same as in 1.5.4 except for its version number.
+
+### Fixed
+- Tools that generate scripts, such as `create_custom_inspector` and `create_property_drawer`, now refuse a script that uses a type from a package with **Auto Referenced** switched off, when the script is not below an assembly definition. That includes a type the script only gets from another class, such as the result of a method behind a button. Unity does not let such a script use that package. Switch **Auto Referenced** on, or give a `script_path` in a folder with an assembly definition that references the package.
+- Several scripts created in quick succession, as in one `batch_execute`, no longer get the same class name when the first script has quoted braces in an interpolated string, braces inside `#if`, or a delegate or namespace with that name.
+
+### Known limits
+- The limits of 1.5.4 still apply, except the two above.
+
 ## [1.5.4] - 2026-12-27
 
 A second pass over the same problem as 1.5.3: tools that answered "success" but did nothing, did only part of it, or did something else. **Update the plugin and the server together.** Checked in live editors on Windows, Unity 6000.3.31f1 (URP) and 2022.3.62f3 (Built-in); what was not checked is under Known limits.

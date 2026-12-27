@@ -11,7 +11,7 @@ Unity editor plugin that connects AI assistants (Claude, Cursor, Windsurf, VS Co
 - **Smart Type Parsing** — Automatic conversion of strings to Vector3, Color, Quaternion, etc.
 - **Domain Reload Safe** — Survives script recompilation without losing connection state
 - **Server Setup Window** — Built-in editor window for configuring MCP server and IDE integration
-- **Unity 2021.3+** — Made for Unity 2021.3 LTS and later, including Unity 6. 1.5.4 was checked on 2022.3.62f3 (Built-in) and 6000.3.31f1 (URP)
+- **Unity 2021.3+** — Made for Unity 2021.3 LTS and later, including Unity 6. 1.5.5 was checked on 2022.3.62f3 (Built-in) and 6000.3.31f1 (URP)
 
 ## 50 Tool Categories
 
@@ -109,7 +109,7 @@ Run multiple Unity editors simultaneously on ports `6605`-`6609`. Set the `UNITY
 
 ## Requirements
 
-- Unity 2021.3 LTS or later. 1.5.4 was checked on 2022.3.62f3 and 6000.3.31f1 (Windows 11). Other versions were not checked, and 2021.3 and 2022.1 we could not test
+- Unity 2021.3 LTS or later. 1.5.5 was checked on 2022.3.62f3 and 6000.3.31f1 (Windows 11). Other versions were not checked, and 2021.3 and 2022.1 we could not test
 - Node.js 18+ (for the MCP server)
 - Any MCP-compatible AI client
 
