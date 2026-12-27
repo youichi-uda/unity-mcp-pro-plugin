@@ -205,8 +205,13 @@ namespace UnityMcpPro
 
         /// <summary>In no namespace and in no other type: every brace before it is closed again.</summary>
         private static bool DeclaresOutsideNamespaces(string code, string typeName)
-            => System.Text.RegularExpressions.Regex.Matches(code, $@"\b(class|struct|interface|enum)\s+{typeName}\b").Cast<System.Text.RegularExpressions.Match>()
+        {
+            // Braces in comments, in text and in characters are none.
+            code = System.Text.RegularExpressions.Regex.Replace(code,
+                @"//[^\n]*|/\*[\s\S]*?\*/|@\$?""(?:""""|[^""])*""|""(?:\\.|[^""\\\n])*""|'(?:\\.|[^'\\\n])*'", " ");
+            return System.Text.RegularExpressions.Regex.Matches(code, $@"\b(class|struct|interface|enum)\s+{typeName}\b").Cast<System.Text.RegularExpressions.Match>()
                 .Any(found => code.Take(found.Index).Count(c => c == '{') == code.Take(found.Index).Count(c => c == '}'));
+        }
 
         /// <summary>
         /// Call before writing a script. A second type with the same name in the project stops
@@ -261,7 +266,7 @@ namespace UnityMcpPro
         {
             scriptPath = AssetPathOf(scriptPath, ".cs");
             var assembly = CustomAssemblyOf(scriptPath, out string definition);
-            var errors = RuntimeCommands.FindCompileErrors(codes, assembly);
+            var errors = RuntimeCommands.FindCompileErrors(codes, assembly, string.IsNullOrEmpty(definition) ? NotAutoReferenced() : null);
             if (errors == null || errors.Count == 0) return;
 
             var waiting = WaitingTypes(scriptPath, codes);
@@ -348,8 +353,19 @@ namespace UnityMcpPro
 
         /// <summary>Scripts without an assembly definition can't use one that has Auto Referenced switched off.</summary>
         private static bool IsAutoReferenced(string scriptPath)
+            => HasAutoReferenced(UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromScriptPath(scriptPath));
+
+        /// <summary>The assemblies of the project with Auto Referenced switched off. Not those of packages: Unity passes its test runner to editor scripts all the same.</summary>
+        private static HashSet<string> NotAutoReferenced()
+            => new HashSet<string>(UnityEditor.Compilation.CompilationPipeline.GetAssemblies(UnityEditor.Compilation.AssembliesType.Editor).Select(a => a.name).Where(name =>
+            {
+                string path = UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(name);
+                return path != null && path.StartsWith("Assets/") && !HasAutoReferenced(path);
+            }));
+
+        private static bool HasAutoReferenced(string definitionPath)
         {
-            var definition = AssetDatabase.LoadAssetAtPath<TextAsset>(UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromScriptPath(scriptPath) ?? "");
+            var definition = AssetDatabase.LoadAssetAtPath<TextAsset>(definitionPath ?? "");
             return definition == null || !System.Text.RegularExpressions.Regex.IsMatch(definition.text, @"""autoReferenced""\s*:\s*false");
         }
 

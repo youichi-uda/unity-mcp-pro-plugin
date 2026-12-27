@@ -163,6 +163,40 @@ namespace UnityMcpPro.Tests
             // The definition of these tests has it switched off, the one of the plugin has it on.
             var usable = (Func<string, bool>)typeof(BaseCommand).GetMethod("UsableFrom", Any).Invoke(null, new object[] { "Assets/Editor/McpGenerated.cs" });
             Assert.IsFalse(usable(BelowDefinition));
+
+            // Compiled and loaded, but Unity does not pass it to scripts without a definition.
+            if (!BelowDefinition.StartsWith("Assets/")) Assert.Ignore("The plugin is not in the Assets folder");
+            const string code = "public class McpGenerated { UnityMcpPro.Tests.NothingLeftBrokenTests tests; }";
+            Assert.Throws<ArgumentException>(() => Check.Code("Assets/Editor/McpGenerated.cs", code));
+            Assert.DoesNotThrow(() => Check.Code(BelowDefinition, code));
+        }
+
+        [TestCase("UnityMcpPro.BaseCommand")]
+        [TestCase("UnityEditor.Editor")]
+        [TestCase("UnityEngine.Rigidbody")]
+        [TestCase("NUnit.Framework.TestAttribute")]
+        // Its definition has Auto Referenced switched off, and Unity passes it to editor scripts all the same.
+        [TestCase("UnityEngine.TestTools.UnityTestAttribute")]
+        [TestCase("UnityEditor.TestTools.TestRunner.Api.TestRunnerApi")]
+        public void WhatUnityPassesToEveryEditorScript_CanBeUsed(string type)
+        {
+            Assert.DoesNotThrow(() => Check.Code("Assets/Editor/McpGenerated.cs", $"public class McpGenerated {{ {type} used; }}"));
+            Assert.AreEqual("First.", Warning());
+        }
+
+        [Test]
+        public void BracesInTextAndComments_DoNotCount()
+        {
+            AssetRefresh.Scripts(
+                Write("Tokens.cs", "public static class McpTokens { public const char Open = '{', Quote = '\\''; } public class McpAfterChar { }"),
+                Write("Verbatim.cs", "class McpVerbatim { string a = @\"\\\"; string b = @\"\"\"{\"; string c = \"\\\"{\"; } public class McpAfterVerbatim { }"),
+                Write("Interpolated.cs", "class McpInterpolated { string A(int n) => $\"{{{n}\"; string B(int n) => $@\"{{\\{n}\"; } public class McpAfterInterpolated { }"),
+                Write("Comments.cs", "// isn't {\n/* {\n { */ public class McpAfterComment { } // class McpInComment"),
+                Write("Closing.cs", "namespace Game { class A { string s = \"}\"; } public class McpInNamespace { } }"));
+            foreach (string name in new[] { "McpAfterChar", "McpAfterVerbatim", "McpAfterInterpolated", "McpAfterComment" })
+                Assert.Throws<InvalidOperationException>(() => Check.Names(Game, name), name);
+            Assert.DoesNotThrow(() => Check.Names(Game, "McpInComment"));
+            Assert.DoesNotThrow(() => Check.Names(Game, "McpInNamespace"));
         }
 
         [Test]

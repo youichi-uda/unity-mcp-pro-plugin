@@ -344,13 +344,15 @@ public static class McpDynamicScript
         /// <summary>
         /// The errors Unity would find in new scripts, as "CS0542: ...". Null when they can't be
         /// checked, because no compiler was found. The scripts are only compiled, never loaded.
-        /// With an `assembly` they are compiled as a part of it, with its references and defines.
+        /// With an `assembly` they are compiled as a part of it, with its references and defines,
+        /// otherwise with everything that is loaded, except the assemblies named in `without`.
         /// </summary>
-        public static List<string> FindCompileErrors(string[] codes, UnityEditor.Compilation.Assembly assembly = null)
+        public static List<string> FindCompileErrors(string[] codes, UnityEditor.Compilation.Assembly assembly = null, ICollection<string> without = null)
         {
             var roslyn = FindRoslyn(EditorApplication.applicationContentsPath);
             if (!roslyn.HasValue) return null;
-            var references = assembly?.allReferences.Concat(new[] { assembly.outputPath }).Select(Path.GetFullPath).Where(File.Exists).Distinct();
+            var references = assembly?.allReferences.Concat(new[] { assembly.outputPath }).Select(Path.GetFullPath).Where(File.Exists).Distinct()
+                ?? GetReferences().Where(r => without == null || !without.Contains(Path.GetFileNameWithoutExtension(r)));
             RunRoslyn(codes, roslyn.Value, "9.0", assembly?.defines ?? EditorUserBuildSettings.activeScriptCompilationDefines, out var errors, references);
             return errors.Select(e => Regex.Match(e, @"error (CS\d+: .*)$")).Where(m => m.Success).Select(m => m.Groups[1].Value.Trim()).Distinct().ToList();
         }

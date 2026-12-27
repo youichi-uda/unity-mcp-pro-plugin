@@ -585,6 +585,10 @@ namespace UnityMcpPro
                     return;
                 }
 
+                // It waited while the connection ended: nobody would hear what this command did.
+                lock (conn.Outgoing)
+                    if (!conn.Connected || conn.Closing) return;
+
                 _router.Dispatch(request, (response) =>
                 {
                     SendTextFrame(conn, response);

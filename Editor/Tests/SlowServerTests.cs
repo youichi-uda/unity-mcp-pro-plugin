@@ -16,7 +16,10 @@ namespace UnityMcpPro.Tests
     {
         private const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
         private const int Size = 4 * 1024 * 1024;
-        private readonly WebSocketServer _plugin = new WebSocketServer(new CommandRouter());
+        private readonly CommandRouter _router = new CommandRouter();
+        private readonly WebSocketServer _plugin;
+
+        public SlowServerTests() => _plugin = new WebSocketServer(_router);
 
         private object Connect(out TcpClient server)
         {
@@ -93,6 +96,71 @@ namespace UnityMcpPro.Tests
                 Assert.IsTrue(IsConnected(other));
             }
             finally { server.Close(); otherServer.Close(); }
+        }
+
+        private FieldInfo Field(string name) => typeof(WebSocketServer).GetField(name, Any);
+
+        /// <summary>Receives these commands, and goes on when they wait for the main thread.</summary>
+        private void Receive(object conn, TcpClient server, params string[] methods)
+        {
+            Field("_running").SetValue(_plugin, true);
+            Field("_connecting").SetValue(_plugin, true); // Update must not look for real servers
+            var loop = typeof(WebSocketServer).GetMethod("ReceiveLoop", Any);
+            new Thread(() => loop.Invoke(_plugin, new[] { conn })) { IsBackground = true }.Start();
+            foreach (string method in methods)
+            {
+                var text = System.Text.Encoding.UTF8.GetBytes($"{{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"{method}\",\"params\":{{}}}}");
+                server.GetStream().Write(new byte[] { 0x81, (byte)text.Length }.Concat(text).ToArray(), 0, text.Length + 2);
+            }
+            var waiting = (System.Collections.ICollection)Field("_mainThreadActions").GetValue(_plugin);
+            Assert.IsTrue(SpinWait.SpinUntil(() => waiting.Count >= methods.Length, 5000));
+        }
+
+        private void Update() => typeof(WebSocketServer).GetMethod("Update", Any).Invoke(_plugin, null);
+
+        [Test]
+        public void CommandsOfAConnectionThatWasCut_DoNotRun()
+        {
+            int large = 0, deleted = 0;
+            _router.Register("large", _ => { large++; return new string('x', Size); });
+            _router.Register("delete", _ => ++deleted);
+            var conn = Connect(out var server);
+            var other = Connect(out var otherServer);
+            try
+            {
+                Receive(conn, server, Enumerable.Repeat("large", 24).Append("delete").ToArray());
+                Update();
+                Assert.IsFalse(IsConnected(conn));
+                Assert.Less(large, 24, "The commands after the cut ran too");
+                Assert.AreEqual(0, deleted);
+
+                Receive(other, otherServer, "delete");
+                Update();
+                Assert.AreEqual(1, deleted, "Another connection has nothing to do with it");
+            }
+            finally { Field("_running").SetValue(_plugin, false); server.Close(); otherServer.Close(); }
+        }
+
+        [Test]
+        public void CommandsOfAnOpenConnection_AllRunAndAreAnswered()
+        {
+            int done = 0;
+            _router.Register("work", _ => ++done);
+            var conn = Connect(out var server);
+            try
+            {
+                Receive(conn, server, "work", "work", "work");
+                Update();
+                Assert.AreEqual(3, done);
+                server.ReceiveTimeout = 5000;
+                var reader = new BinaryReader(server.GetStream());
+                for (int i = 0; i < 3; i++)
+                {
+                    Assert.AreEqual(0x81, reader.ReadByte());
+                    Assert.IsNotEmpty(reader.ReadBytes((reader.ReadByte() & 0x7F) + 4));
+                }
+            }
+            finally { Field("_running").SetValue(_plugin, false); server.Close(); }
         }
     }
 }
