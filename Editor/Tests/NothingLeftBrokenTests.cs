@@ -137,6 +137,54 @@ namespace UnityMcpPro.Tests
             Assert.DoesNotThrow(() => Check.Names(Game, "McpSpaced"));
         }
 
+        [TestCase("McpTaken", "public static class A { static string D(string s) => $\"{s.StartsWith(\"{\")}\"; }\npublic class McpTaken { }", true)]
+        [TestCase("McpTaken", "public static class A { static string D(string s) => $@\"{(s == \"{\" ? 1 : 2)}\"; }\npublic class McpTaken { }", true)]
+        [TestCase("McpTaken", "#if UNITY_EDITOR\nclass A {\n#else\nclass B {\n#endif\n}\npublic class McpTaken { }", true)]
+        [TestCase("McpTaken", "public delegate void McpTaken();", true)]
+        [TestCase("McpTaken", "namespace McpTaken { class A { } }", true)]
+        [TestCase("McpTaken", "public partial class McpTaken { }", true)]
+        [TestCase("McpTaken", "using No.Such.Name; public class McpTaken : NoSuchClass { }", true)]
+        // The compiler gives up before it looks at the names
+        [TestCase("McpTaken", "public class McpTaken { void A( }", true)]
+        [TestCase("McpTaken", "public class A { public class McpTaken { } static string D(string s) => $\"{s.StartsWith(\"}\")}\"; }", false)]
+        [TestCase("McpTaken", "class A { const string T = \"class McpTaken\"; /* class McpTaken { } */ }", false)]
+        [TestCase("McpTaken", "#if MCP_NEVER\npublic class McpTaken { }\n#endif", false)]
+        [TestCase("McpTaken", "public class McpTaken<T> { }", false)]
+        public void NameInAScriptThatWaits_IsReadAsTheCompilerDoes(string name, string code, bool taken)
+        {
+            Waiting.Add(Write("Other.cs", code));
+            if (taken) Assert.Throws<InvalidOperationException>(() => Check.Names(Game, name));
+            else Assert.DoesNotThrow(() => Check.Names(Game, name));
+        }
+
+        [Test]
+        public void ScriptOutsideTheProject_DoesNotStopTheCheck()
+        {
+            string file = Path.GetTempFileName();
+            try
+            {
+                File.WriteAllText(file, "public class McpElsewhere { }");
+                Waiting.Add(file);
+                Assert.DoesNotThrow(() => Check.Names(Game, "McpGenerated"));
+            }
+            finally { File.Delete(file); }
+        }
+
+        [Test]
+        public void PackageWithoutAutoReferenced_CannotBeUsedWithoutADefinition()
+        {
+            var type = UnityEditor.Compilation.CompilationPipeline.GetAssemblies(UnityEditor.Compilation.AssembliesType.Editor)
+                .Where(a => !a.name.EndsWith(".TestRunner"))
+                .Where(a => UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(a.name) is string path && path.StartsWith("Packages/") &&
+                    AssetDatabase.LoadAssetAtPath<TextAsset>(path) is TextAsset text && text.text.Replace(" ", "").Contains("\"autoReferenced\":false"))
+                .SelectMany(a => AppDomain.CurrentDomain.GetAssemblies().Where(l => l.GetName().Name == a.name)).SelectMany(a => a.GetTypes())
+                .FirstOrDefault(t => t.IsPublic && t.IsClass && !t.IsGenericType && !t.IsAbstract);
+            if (type == null) Assert.Ignore("No package here has it switched off");
+            string code = $"public class McpGenerated {{ global::{type.FullName} other; }}";
+            Assert.Throws<ArgumentException>(() => Check.Code("Assets/Editor/McpGenerated.cs", code), type.FullName);
+            Assert.Throws<ArgumentException>(() => Check.Code(Game, code), type.FullName);
+        }
+
         [TestCase("Assets/../Generated/Foo")]
         [TestCase("../Foo")]
         [TestCase("Assets/Tools~/Editor/Foo")]

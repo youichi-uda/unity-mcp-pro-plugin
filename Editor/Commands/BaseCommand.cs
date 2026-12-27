@@ -203,8 +203,26 @@ namespace UnityMcpPro
         protected static bool Declares(string code, string typeName)
             => System.Text.RegularExpressions.Regex.IsMatch(code, $@"\b(class|struct|interface|enum)\s+{typeName}\b");
 
+        /// <summary>
+        /// Whether a second type with this name, in no namespace, stops this script file from compiling.
+        /// The compiler says so. Text with braces, #if and delegates are easy to get wrong without it.
+        /// </summary>
+        private static bool DeclaresOutsideNamespaces(string file, string typeName)
+        {
+            string code = System.IO.File.ReadAllText(file);
+            file = file.Replace('\\', '/');
+            string scriptPath = file.StartsWith(ProjectRoot + "/", StringComparison.OrdinalIgnoreCase) ? file.Substring(ProjectRoot.Length + 1) : file;
+            if (!System.Text.RegularExpressions.Regex.IsMatch(code, $@"\b{typeName}\b")) return false;
+            const string Twice = "CS0101: The namespace '<global namespace>' already contains a definition for ";
+            // The second McpTwice shows that the compiler got as far as the names. It does not when the script has a syntax error.
+            var errors = RuntimeCommands.FindCompileErrors(new[] { code, $"class {typeName} {{ }} class McpTwice {{ }} class McpTwice {{ }}" },
+                CustomAssemblyOf(scriptPath, out _));
+            if (errors == null || !errors.Contains(Twice + "'McpTwice'")) return LooksDeclaredOutsideNamespaces(code, typeName);
+            return errors.Contains(Twice + $"'{typeName}'") || errors.Any(e => e.StartsWith("CS0260") && e.Contains($"'{typeName}'"));    // it is partial there
+        }
+
         /// <summary>In no namespace and in no other type: every brace before it is closed again.</summary>
-        private static bool DeclaresOutsideNamespaces(string code, string typeName)
+        private static bool LooksDeclaredOutsideNamespaces(string code, string typeName)
         {
             // Braces in comments, in text and in characters are none.
             code = System.Text.RegularExpressions.Regex.Replace(code,
@@ -240,7 +258,7 @@ namespace UnityMcpPro
 
                 // Written by an earlier command and not compiled yet, so no assembly has it.
                 string other = AssetRefresh.NotCompiled.Except(scriptPaths, StringComparer.OrdinalIgnoreCase)
-                    .FirstOrDefault(file => System.IO.File.Exists(file) && DeclaresOutsideNamespaces(System.IO.File.ReadAllText(file), name));
+                    .FirstOrDefault(file => System.IO.File.Exists(file) && DeclaresOutsideNamespaces(file, name));
                 if (other != null)
                     throw new InvalidOperationException($"{other.Substring(ProjectRoot.Length + 1).Replace('\\', '/')} already declares '{name}'; nothing was written, because a second one " +
                         "would stop every script from compiling. Use another file name in script_path.");
@@ -355,12 +373,15 @@ namespace UnityMcpPro
         private static bool IsAutoReferenced(string scriptPath)
             => HasAutoReferenced(UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromScriptPath(scriptPath));
 
-        /// <summary>The assemblies of the project with Auto Referenced switched off. Not those of packages: Unity passes its test runner to editor scripts all the same.</summary>
+        /// <summary>Auto Referenced is off for these too, but Unity passes them to editor scripts all the same.</summary>
+        private static readonly string[] TestRunner = { "UnityEngine.TestRunner", "UnityEditor.TestRunner" };
+
+        /// <summary>The assemblies of the project and its packages with Auto Referenced switched off, which scripts without a definition can't use.</summary>
         private static HashSet<string> NotAutoReferenced()
             => new HashSet<string>(UnityEditor.Compilation.CompilationPipeline.GetAssemblies(UnityEditor.Compilation.AssembliesType.Editor).Select(a => a.name).Where(name =>
             {
                 string path = UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(name);
-                return path != null && path.StartsWith("Assets/") && !HasAutoReferenced(path);
+                return path != null && !TestRunner.Contains(name) && !HasAutoReferenced(path);
             }));
 
         private static bool HasAutoReferenced(string definitionPath)
