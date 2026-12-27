@@ -392,14 +392,20 @@ namespace UnityMcpPro
                 return path != null && !TestRunner.Contains(name) && !HasAutoReferenced(path);
             }).Concat(PluginsNotAutoReferenced()));
 
-        /// <summary>The same switch in the import settings of a DLL. Unity has no public property for it.</summary>
+        /// <summary>The same switch in the import settings of a DLL. Unity has no public property for it. Assets/csc.rsp can pass a DLL all the same.</summary>
         private static IEnumerable<string> PluginsNotAutoReferenced()
-            => PluginImporter.GetAllImporters().Where(p => !p.isNativePlugin)
+        {
+            string options = System.IO.File.Exists("Assets/csc.rsp") ? System.IO.File.ReadAllText("Assets/csc.rsp") : "";
+            return PluginImporter.GetAllImporters().Where(p => !p.isNativePlugin && IsForEditor(p))
                 .GroupBy(p => System.IO.Path.GetFileNameWithoutExtension(p.assetPath), StringComparer.OrdinalIgnoreCase)
-                .Where(same => !TestRunner.Contains(same.Key) && same.All(p =>
+                .Where(same => !TestRunner.Contains(same.Key) && options.IndexOf(same.Key + ".dll", StringComparison.OrdinalIgnoreCase) < 0 && same.All(p =>
                 {
                     using (var settings = new SerializedObject(p)) return settings.FindProperty("m_IsExplicitlyReferenced")?.boolValue ?? false;
                 })).Select(same => same.Key);
+        }
+
+        private static bool IsForEditor(PluginImporter plugin)
+            => plugin.GetCompatibleWithAnyPlatform() ? !plugin.GetExcludeEditorFromAnyPlatform() : plugin.GetCompatibleWithEditor();
 
         private static bool HasAutoReferenced(string definitionPath)
         {
