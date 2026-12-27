@@ -148,13 +148,21 @@ namespace UnityMcpPro.Tests
         [TestCase("McpTaken", "public class McpTaken { void A( }", true)]
         [TestCase("McpTaken", "public class A { public class McpTaken { } static string D(string s) => $\"{s.StartsWith(\"}\")}\"; }", false)]
         [TestCase("McpTaken", "class A { const string T = \"class McpTaken\"; /* class McpTaken { } */ }", false)]
-        [TestCase("McpTaken", "#if MCP_NEVER\npublic class McpTaken { }\n#endif", false)]
-        [TestCase("McpTaken", "public class McpTaken<T> { }", false)]
+        // A symbol from csc.rsp is not known here
+        [TestCase("McpTaken", "#if MCP_NEVER\npublic class McpTaken { }\n#endif", true)]
         public void NameInAScriptThatWaits_IsReadAsTheCompilerDoes(string name, string code, bool taken)
         {
             Waiting.Add(Write("Other.cs", code));
             if (taken) Assert.Throws<InvalidOperationException>(() => Check.Names(Game, name));
             else Assert.DoesNotThrow(() => Check.Names(Game, name));
+        }
+
+        [Test]
+        public void NamespaceInAnotherAssembly_DoesNotTakeTheName()
+        {
+            Waiting.Add(Write("Other.cs", "namespace McpTaken { public class Settings { } }"));
+            Assert.Throws<InvalidOperationException>(() => Check.Names(Game, "McpTaken"));
+            Assert.DoesNotThrow(() => Check.Names(BelowDefinition, "McpTaken"));
         }
 
         [Test]

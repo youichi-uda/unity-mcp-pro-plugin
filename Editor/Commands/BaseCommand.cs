@@ -204,21 +204,24 @@ namespace UnityMcpPro
             => System.Text.RegularExpressions.Regex.IsMatch(code, $@"\b(class|struct|interface|enum)\s+{typeName}\b");
 
         /// <summary>
-        /// Whether a second type with this name, in no namespace, stops this script file from compiling.
-        /// The compiler says so. Text with braces, #if and delegates are easy to get wrong without it.
+        /// Whether this script file declares the name in no namespace. In one of `assemblies`, those that the new type
+        /// will be in, the compiler decides: text with braces, namespaces and delegates are easy to get wrong without it.
         /// </summary>
-        private static bool DeclaresOutsideNamespaces(string file, string typeName)
+        private static bool DeclaresOutsideNamespaces(string file, string typeName, ICollection<string> assemblies)
         {
             string code = System.IO.File.ReadAllText(file);
-            file = file.Replace('\\', '/');
-            string scriptPath = file.StartsWith(ProjectRoot + "/", StringComparison.OrdinalIgnoreCase) ? file.Substring(ProjectRoot.Length + 1) : file;
             if (!System.Text.RegularExpressions.Regex.IsMatch(code, $@"\b{typeName}\b")) return false;
+            // Not every symbol that #if can ask for is known here (csc.rsp), so what it leaves out counts too.
+            if (LooksDeclaredOutsideNamespaces(code, typeName)) return true;
+            file = file.Replace('\\', '/');
+            if (!file.StartsWith(ProjectRoot + "/", StringComparison.OrdinalIgnoreCase)) return false;
+            string scriptPath = file.Substring(ProjectRoot.Length + 1);
+            if (!assemblies.Contains(AssemblyNameOf(scriptPath))) return false;
             const string Twice = "CS0101: The namespace '<global namespace>' already contains a definition for ";
             // The second McpTwice shows that the compiler got as far as the names. It does not when the script has a syntax error.
             var errors = RuntimeCommands.FindCompileErrors(new[] { code, $"class {typeName} {{ }} class McpTwice {{ }} class McpTwice {{ }}" },
                 CustomAssemblyOf(scriptPath, out _));
-            if (errors == null || !errors.Contains(Twice + "'McpTwice'")) return LooksDeclaredOutsideNamespaces(code, typeName);
-            return errors.Contains(Twice + $"'{typeName}'") || errors.Any(e => e.StartsWith("CS0260") && e.Contains($"'{typeName}'"));    // it is partial there
+            return errors != null && errors.Contains(Twice + "'McpTwice'") && errors.Contains(Twice + $"'{typeName}'");
         }
 
         /// <summary>In no namespace and in no other type: every brace before it is closed again.</summary>
@@ -258,7 +261,7 @@ namespace UnityMcpPro
 
                 // Written by an earlier command and not compiled yet, so no assembly has it.
                 string other = AssetRefresh.NotCompiled.Except(scriptPaths, StringComparer.OrdinalIgnoreCase)
-                    .FirstOrDefault(file => System.IO.File.Exists(file) && DeclaresOutsideNamespaces(file, name));
+                    .FirstOrDefault(file => System.IO.File.Exists(file) && DeclaresOutsideNamespaces(file, name, own));
                 if (other != null)
                     throw new InvalidOperationException($"{other.Substring(ProjectRoot.Length + 1).Replace('\\', '/')} already declares '{name}'; nothing was written, because a second one " +
                         "would stop every script from compiling. Use another file name in script_path.");
@@ -284,15 +287,19 @@ namespace UnityMcpPro
         {
             scriptPath = AssetPathOf(scriptPath, ".cs");
             var assembly = CustomAssemblyOf(scriptPath, out string definition);
-            var errors = RuntimeCommands.FindCompileErrors(codes, assembly, string.IsNullOrEmpty(definition) ? NotAutoReferenced() : null);
+            var notPassed = string.IsNullOrEmpty(definition) ? NotAutoReferenced() : new HashSet<string>();
+            var errors = RuntimeCommands.FindCompileErrors(codes, assembly, notPassed);
             if (errors == null || errors.Count == 0) return;
 
             var waiting = WaitingTypes(scriptPath, codes);
             errors = errors.Where(e => !IsInternalOf(scriptPath, e)).ToList();
+            // A type that the script gets from another one, in an assembly that Unity does not pass to it.
+            var indirect = errors.Where(e => e.StartsWith("CS0012") && notPassed.Any(name => e.Contains($"'{name}, "))).ToList();
+            errors = errors.Except(indirect).ToList();
             // Let through only because Unity still has scripts to compile, or because a type is in an assembly that is not loaded.
             _unchecked.AddRange(errors.Where(e => !IsOwnError(e, codes, waiting, assembly != null, isComplete) &&
                 (IsOwnError(e, codes, new string[0], assembly != null, isComplete) || e.StartsWith("CS0012"))));
-            errors = errors.Where(e => IsOwnError(e, codes, waiting, assembly != null, isComplete)).ToList();
+            errors = indirect.Concat(errors.Where(e => IsOwnError(e, codes, waiting, assembly != null, isComplete))).ToList();
             if (errors.Count > 0)
                 throw new ArgumentException("The script made from these arguments would not compile, and that would stop every script in the project; nothing was written. " +
                     string.Join(" | ", errors.Take(5)) + (errors.Any(e => e.StartsWith("CS0542")) ? " | Use another file name in script_path." : "") +
