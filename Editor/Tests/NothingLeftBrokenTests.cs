@@ -194,6 +194,20 @@ namespace UnityMcpPro.Tests
             Assert.Throws<ArgumentException>(() => Check.Code(Game, code), type.FullName);
         }
 
+        [Test]
+        public void PluginWithoutAutoReference_CannotBeUsedWithoutADefinition()
+        {
+            // Any managed DLL of a package or the project that Unity has loaded, with Auto Reference switched off.
+            var off = PluginImporter.GetAllImporters().Where(p => !p.isNativePlugin && new SerializedObject(p).FindProperty("m_IsExplicitlyReferenced").boolValue)
+                .Select(p => Path.GetFileNameWithoutExtension(p.assetPath)).Where(name => name != "nunit.framework").ToList();
+            var type = AppDomain.CurrentDomain.GetAssemblies().Where(a => off.Contains(a.GetName().Name)).SelectMany(a => a.GetTypes())
+                .FirstOrDefault(t => t.IsPublic && t.IsClass && !t.IsGenericType);
+            if (type == null) Assert.Ignore("No plugin here has it switched off");
+            string code = $"public class McpGenerated {{ public static System.Type T() {{ return typeof(global::{type.FullName}); }} }}";
+            Assert.Throws<ArgumentException>(() => Check.Code("Assets/Editor/McpGenerated.cs", code), type.FullName);
+            Assert.Throws<ArgumentException>(() => Check.Code(Game, code), type.FullName);
+        }
+
         [TestCase("Assets/../Generated/Foo")]
         [TestCase("../Foo")]
         [TestCase("Assets/Tools~/Editor/Foo")]

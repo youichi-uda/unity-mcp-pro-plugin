@@ -382,15 +382,24 @@ namespace UnityMcpPro
             => HasAutoReferenced(UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromScriptPath(scriptPath));
 
         /// <summary>Auto Referenced is off for these too, but Unity passes them to editor scripts all the same.</summary>
-        private static readonly string[] TestRunner = { "UnityEngine.TestRunner", "UnityEditor.TestRunner" };
+        private static readonly string[] TestRunner = { "UnityEngine.TestRunner", "UnityEditor.TestRunner", "nunit.framework" };
 
-        /// <summary>The assemblies of the project and its packages with Auto Referenced switched off, which scripts without a definition can't use.</summary>
+        /// <summary>The assemblies and DLLs of the project and its packages with Auto Referenced switched off, which scripts without a definition can't use.</summary>
         private static HashSet<string> NotAutoReferenced()
             => new HashSet<string>(UnityEditor.Compilation.CompilationPipeline.GetAssemblies(UnityEditor.Compilation.AssembliesType.Editor).Select(a => a.name).Where(name =>
             {
                 string path = UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(name);
                 return path != null && !TestRunner.Contains(name) && !HasAutoReferenced(path);
-            }));
+            }).Concat(PluginsNotAutoReferenced()));
+
+        /// <summary>The same switch in the import settings of a DLL. Unity has no public property for it.</summary>
+        private static IEnumerable<string> PluginsNotAutoReferenced()
+            => PluginImporter.GetAllImporters().Where(p => !p.isNativePlugin)
+                .GroupBy(p => System.IO.Path.GetFileNameWithoutExtension(p.assetPath), StringComparer.OrdinalIgnoreCase)
+                .Where(same => !TestRunner.Contains(same.Key) && same.All(p =>
+                {
+                    using (var settings = new SerializedObject(p)) return settings.FindProperty("m_IsExplicitlyReferenced")?.boolValue ?? false;
+                })).Select(same => same.Key);
 
         private static bool HasAutoReferenced(string definitionPath)
         {
