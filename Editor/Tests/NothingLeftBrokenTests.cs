@@ -143,6 +143,7 @@ namespace UnityMcpPro.Tests
         [TestCase("McpTaken", "public delegate void McpTaken();", true)]
         [TestCase("McpTaken", "namespace McpTaken { class A { } }", true)]
         [TestCase("McpTaken", "public partial class McpTaken { }", true)]
+        [TestCase("McpTaken", "#if UNITY_EDITOR\nclass A {\n#else\nclass B {\n#endif\n}\npublic partial class McpTaken { }", true)]
         [TestCase("McpTaken", "using No.Such.Name; public class McpTaken : NoSuchClass { }", true)]
         // The compiler gives up before it looks at the names
         [TestCase("McpTaken", "public class McpTaken { void A( }", true)]

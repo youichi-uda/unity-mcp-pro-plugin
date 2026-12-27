@@ -221,7 +221,8 @@ namespace UnityMcpPro
             // The second McpTwice shows that the compiler got as far as the names. It does not when the script has a syntax error.
             var errors = RuntimeCommands.FindCompileErrors(new[] { code, $"class {typeName} {{ }} class McpTwice {{ }} class McpTwice {{ }}" },
                 CustomAssemblyOf(scriptPath, out _));
-            return errors != null && errors.Contains(Twice + "'McpTwice'") && errors.Contains(Twice + $"'{typeName}'");
+            return errors != null && errors.Contains(Twice + "'McpTwice'") && (errors.Contains(Twice + $"'{typeName}'") ||
+                errors.Any(e => e.StartsWith("CS0260") && e.Contains($"'{typeName}'")));    // it is partial there
         }
 
         /// <summary>In no namespace and in no other type: every brace before it is closed again.</summary>
