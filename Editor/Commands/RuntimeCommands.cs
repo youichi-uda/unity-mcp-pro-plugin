@@ -36,6 +36,9 @@ namespace UnityMcpPro
 #if HAS_UGUI
             router.Register("find_ui_elements", FindUIElements);
             router.Register("click_button_by_text", ClickButtonByText);
+#else
+            router.Register("find_ui_elements", UICommands.NotAvailable);
+            router.Register("click_button_by_text", UICommands.NotAvailable);
 #endif
             router.Register("wait_for_node", WaitForNode);
             router.Register("find_nearby_objects", FindNearbyObjects);

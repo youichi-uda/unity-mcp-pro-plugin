@@ -443,7 +443,7 @@ namespace UnityMcpPro
             router.Register("add_ui_layout", NotAvailable);
         }
 
-        private static object NotAvailable(Dictionary<string, object> p)
+        internal static object NotAvailable(Dictionary<string, object> p)
         {
             throw new System.InvalidOperationException(
                 "This project does not have the Unity UI package (com.unity.ugui), which the UI tools need; nothing was changed. " +
