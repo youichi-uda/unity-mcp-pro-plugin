@@ -426,4 +426,29 @@ namespace UnityMcpPro
         }
     }
 }
+#else
+using System.Collections.Generic;
+
+namespace UnityMcpPro
+{
+    public class UICommands : BaseCommand
+    {
+        public static void Register(CommandRouter router)
+        {
+            router.Register("create_canvas", NotAvailable);
+            router.Register("add_ui_element", NotAvailable);
+            router.Register("set_rect_transform", NotAvailable);
+            router.Register("set_ui_text", NotAvailable);
+            router.Register("set_ui_image", NotAvailable);
+            router.Register("add_ui_layout", NotAvailable);
+        }
+
+        private static object NotAvailable(Dictionary<string, object> p)
+        {
+            throw new System.InvalidOperationException(
+                "This project does not have the Unity UI package (com.unity.ugui), which the UI tools need; nothing was changed. " +
+                "Install it in Window > Package Manager and try again when Unity has compiled.");
+        }
+    }
+}
 #endif

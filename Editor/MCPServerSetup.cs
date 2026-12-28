@@ -160,7 +160,7 @@ namespace UnityMcpPro
             if (_nodeAvailable)
                 GUILayout.Label($"Node.js: {_nodeVersion}");
             else
-                GUILayout.Label("Node.js: Not found (requires v18+)");
+                GUILayout.Label("Node.js: Not found (requires v20+)");
             if (GUILayout.Button("Recheck", GUILayout.Width(70)))
                 CheckNodeInstallation();
             EditorGUILayout.EndHorizontal();
@@ -168,7 +168,7 @@ namespace UnityMcpPro
             if (!_nodeAvailable)
             {
                 EditorGUILayout.HelpBox(
-                    "Node.js 18+ is required. Download from https://nodejs.org/",
+                    "Node.js 20+ is required. Download from https://nodejs.org/",
                     MessageType.Warning);
                 if (GUILayout.Button("Open Node.js Download Page"))
                     Application.OpenURL("https://nodejs.org/");

@@ -2,13 +2,16 @@
 
 Unity MCP Pro editor plugin. The MCP server is distributed separately (itch.io).
 
-## [1.5.5] - 2026-12-28
+## [1.5.5]
 
 Two gaps in the check of generated scripts, listed under Known limits of 1.5.4, and the first one also for DLLs: the answer said "success", and then Unity stopped compiling every script of the project. Reproduced and fixed in live editors on Windows, Unity 2022.3.62f3 and 6000.3.31f1. The server is the same as in 1.5.4 except for its version number.
 
 ### Fixed
 - Tools that generate scripts, such as `create_custom_inspector` and `create_property_drawer`, now refuse a script that uses a type from a package with **Auto Referenced** switched off, when the script is not below an assembly definition. The same goes for a DLL with **Auto Reference** switched off in its import settings. That includes a type the script only gets from another class, such as the result of a method behind a button. Unity does not let such a script use them. Switch the setting on, or give a `script_path` in a folder with an assembly definition that references the package or the DLL.
 - Several scripts created in quick succession, as in one `batch_execute`, no longer get the same class name when the first script has quoted braces in an interpolated string, braces inside `#if`, or a delegate or namespace with that name.
+- `create_canvas` and the other UI tools answered "Method not found" in a project without the Unity UI package (`com.unity.ugui`), and the Timeline tools did so without `com.unity.timeline`. They now name the package to install.
+- When a shader has no property of the given name, `create_material` and `set_material_property` say which one was probably meant (`color`: "Did you mean '_Color'?") or list those the shader has. Before, they pointed to a tool that needs a finished material.
+- The setup window and the guides asked for Node.js 18 or later. The server needs 20 or later.
 
 ### Known limits
 - The limits of 1.5.4 still apply, except the two above.

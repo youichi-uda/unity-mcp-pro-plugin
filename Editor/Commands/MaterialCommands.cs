@@ -332,6 +332,20 @@ namespace UnityMcpPro
             => (shader.name.StartsWith("Universal Render Pipeline/") || shader.name.StartsWith("HDRP/")) &&
                 (shader.GetPropertyFlags(shader.FindPropertyIndex(property)) & ShaderPropertyFlags.HideInInspector) != 0;
 
+        /// <summary>The names an answer can offer instead of a wrong one: the same word written
+        /// differently, or all that show in the Inspector.</summary>
+        private static string PropertyNames(Shader shader, string wrong)
+        {
+            var all = Enumerable.Range(0, shader.GetPropertyCount()).ToList();
+            string bare = wrong.Replace("_", "").Replace(" ", "");
+            string meant = all.Select(shader.GetPropertyName).FirstOrDefault(n => string.Equals(n.Replace("_", ""), bare, StringComparison.OrdinalIgnoreCase));
+            if (meant != null) return $"Did you mean '{meant}'?";
+            var names = all.Where(i => (shader.GetPropertyFlags(i) & UnityEngine.Rendering.ShaderPropertyFlags.HideInInspector) == 0)
+                .Select(shader.GetPropertyName).ToList();
+            return names.Count == 0 ? "It has none to set." :
+                $"It has {string.Join(", ", names.Take(40))}{(names.Count > 40 ? $" and {names.Count - 40} more" : "")}.";
+        }
+
         /// <summary>Sets one property and gives the names that were set. Throws when nothing would change.</summary>
         private static List<object> ApplyMaterialProperty(Material mat, string property, object value, string typeHint = null)
         {
@@ -346,7 +360,7 @@ namespace UnityMcpPro
             }
             var shader = mat.shader;
             if (names.Count == 0)
-                throw new ArgumentException($"Shader '{shader.name}' has no property '{property}'; nothing was changed. See get_material_properties for the names.");
+                throw new ArgumentException($"Shader '{shader.name}' has no property '{property}'; nothing was changed. {PropertyNames(shader, property)}");
 
             string strVal = Convert.ToString(value is List<object> list
                 ? string.Join(",", list.Select(v => Convert.ToString(v, CultureInfo.InvariantCulture))) : value, CultureInfo.InvariantCulture) ?? "";

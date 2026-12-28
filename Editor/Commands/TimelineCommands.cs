@@ -384,8 +384,8 @@ namespace UnityMcpPro
         private static object NotAvailable(Dictionary<string, object> p)
         {
             throw new System.InvalidOperationException(
-                "Timeline tools require the com.unity.timeline package. " +
-                "Install it via Window > Package Manager, then add 'HAS_TIMELINE' to Scripting Define Symbols in Project Settings > Player.");
+                "This project does not have the Timeline package (com.unity.timeline), which the Timeline tools need; nothing was changed. " +
+                "Install it in Window > Package Manager and try again when Unity has compiled.");
         }
     }
 }

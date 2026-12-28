@@ -166,7 +166,10 @@ namespace UnityMcpPro.Tests
             Assert.AreEqual(Color.red, material.GetColor(material.HasProperty("_BaseColor") ? "_BaseColor" : "_Color"));
             Assert.Throws<ArgumentException>(() => Run("set_material_property", "path", Folder + "/M.mat", "property", "_Colour", "value", "#ff0000"));
             Assert.Throws<ArgumentException>(() => Run("set_material_property", "path", Folder + "/M.mat", "property", "_MainTex", "value", "Assets/NoSuch.png"));
-            Assert.Throws<ArgumentException>(() => Run("create_material", "path", Folder + "/N.mat", "properties", Dict("_Nope", 1L)));
+            var none = Assert.Throws<ArgumentException>(() => Run("create_material", "path", Folder + "/N.mat", "properties", Dict("_Nope", 1L)));
+            Assert.That(none.Message, Does.Contain("_Color"));
+            var near = Assert.Throws<ArgumentException>(() => Run("create_material", "path", Folder + "/N.mat", "shader", "Standard", "properties", Dict("color", "#FF0000")));
+            Assert.That(near.Message, Does.Contain("Did you mean '_Color'?"));
             Assert.IsNull(AssetDatabase.LoadAssetAtPath<Material>(Folder + "/N.mat"));
         }
 
